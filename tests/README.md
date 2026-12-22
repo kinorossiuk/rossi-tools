@@ -1,3 +1,19 @@
+# Focus timer regression checks
+
+`timer.cjs` starts PHP on a random loopback port with a temporary login and
+copies only the files needed by the dashboard and timer. It uses the real PHP
+page, CSS and JavaScript. The tests simulate time, sound and notification
+delivery. They do not contact a hosting account.
+
+```bash
+npm install --prefix /tmp/rossi-browser-deps --cache /tmp/rossi-npm-cache playwright
+NODE_PATH=/tmp/rossi-browser-deps/node_modules node tests/timer.cjs
+```
+
+Set `PHP_BIN` and `CHROME_BIN` if PHP or Chrome are outside their default paths.
+Set `TIMER_BROWSER` to `firefox` or `webkit` to test with those Playwright engines
+when their browser binaries and dependencies are installed.
+
 # Portrait generator regression checks
 
 The browser check serves the real client files and the test-data HTML with PHP
