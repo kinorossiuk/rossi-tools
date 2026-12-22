@@ -1,22 +1,98 @@
 name: iwinv 연결 확인
-on: workflow_dispatch
+
+on:
+  workflow_dispatch:
+    inputs:
+      check_sftp:
+        description: SFTP 로그인 1회 및 public_html/index.php 존재 확인
+        type: boolean
+        default: false
+
 permissions: {}
-  
+concurrency: iwinv-connection-check
+
+env:
+  IWINV_HOST: rossiweb.iwinv.net
+  IWINV_IP: 115.68.168.181
+  ED25519_SHA256: SHA256:hPXQVVS6Meof+nlXugPV0Lzm4BdEIVe6yRJT0fZtux4
+
 jobs:
   check:
+    if: ${{ !inputs.check_sftp }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: DNS 확인
+        shell: bash
         run: |
-          ip=$(getent ahostsv4 rossiweb.iwinv.net | awk '{print $1}' | sort -u)
-          test "$ip" = "115.68.168.181"
+          ip=$(getent ahostsv4 "$IWINV_HOST" | awk '{print $1}' | sort -u)
+          test "$ip" = "$IWINV_IP"
 
       - name: SSH 22번 포트와 서버 지문 확인
         shell: bash
         run: |
           set -euo pipefail
-          key=$(ssh-keyscan -4 -T 10 -p 22 -t ed25519 115.68.168.181 2>/dev/null)
-          fp=$(echo "$key" | ssh-keygen -lf - -E sha256 | awk '{print $2}')
-          test "$fp" = "SHA256:hPXQVVS6Meof+nlXugPV0Lzm4BdEIVe6yRJT0fZtux4"
+          key=$(ssh-keyscan -4 -T 10 -p 22 -t ed25519 "$IWINV_IP" 2>/dev/null)
+          fp=$(printf '%s\n' "$key" | ssh-keygen -lf - -E sha256 | awk '{print $2}')
+          test "$fp" = "$ED25519_SHA256"
           echo "SSH 확인 성공. 로그인하지 않았습니다."
+
+  sftp:
+    if: inputs.check_sftp && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    environment:
+      name: production
+      deployment: false
+    steps:
+      - name: SFTP 클라이언트 준비
+        run: |
+          if ! /usr/bin/python3 -I -c 'import paramiko' 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-paramiko
+          fi
+
+      - name: 서버 지문 검증 후 한 번만 로그인하고 파일 정보 확인
+        env:
+          IWINV_SFTP_PASSWORD: ${{ secrets.IWINV_SFTP_PASSWORD }}
+        run: |
+          /usr/bin/python3 -I - <<'PY'
+          import base64, hashlib, logging, os, socket, stat
+          import paramiko
+
+          logging.getLogger("paramiko").setLevel(logging.CRITICAL)
+          password = os.environ.pop("IWINV_SFTP_PASSWORD", "")
+          if not password or password != password.strip() or not password.isprintable():
+              raise SystemExit("production의 IWINV_SFTP_PASSWORD를 확인하세요. 접속하지 않았습니다.")
+
+          host, ip = os.environ["IWINV_HOST"], os.environ["IWINV_IP"]
+          stage = "DNS 확인"
+          try:
+              addresses = socket.getaddrinfo(host, 22, socket.AF_INET, socket.SOCK_STREAM)
+              if {a[4][0] for a in addresses} != {ip}:
+                  raise SystemExit("서버 IP 불일치. 접속하지 않았습니다.")
+              stage = "SSH 연결 및 호스트 키 확인"
+              with socket.create_connection((ip, 22), timeout=10) as sock, paramiko.Transport(sock) as ssh:
+                  ssh.get_security_options().key_types = ("ssh-ed25519",)
+                  ssh.auth_timeout = 15
+                  ssh.start_client(timeout=15)
+                  key = ssh.get_remote_server_key()
+                  digest = base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
+                  if key.get_name() != "ssh-ed25519" or "SHA256:" + digest != os.environ["ED25519_SHA256"]:
+                      raise SystemExit("호스트 키 불일치. 비밀번호를 전송하지 않았습니다.")
+
+                  stage = "SFTP 인증"
+                  ssh.auth_password("rossiweb", password, fallback=False)
+                  if not ssh.is_authenticated():
+                      raise SystemExit("추가 인증이 필요합니다. 재시도하지 않습니다.")
+                  stage = "웹 루트와 기본 파일 확인"
+                  with paramiko.SFTPClient.from_transport(ssh) as sftp:
+                      sftp.get_channel().settimeout(15)
+                      if not stat.S_ISDIR(sftp.lstat("/public_html").st_mode):
+                          raise SystemExit("public_html 디렉터리를 확인하세요.")
+                      if not stat.S_ISREG(sftp.lstat("/public_html/index.php").st_mode):
+                          raise SystemExit("index.php 파일을 확인하세요.")
+          except (OSError, EOFError, paramiko.SSHException) as exc:
+              raise SystemExit(f"{stage} 실패 ({type(exc).__name__}). 재시도하지 않습니다.") from None
+          print("SFTP 인증과 index.php 확인 성공. 파일 변경 없음.")
+          PY
