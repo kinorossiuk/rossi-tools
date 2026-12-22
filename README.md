@@ -73,9 +73,11 @@ WebM 생성은 `MediaRecorder`를 사용하는 Chrome 또는 Edge에서 가장 �
 허용 수신번호를 입력합니다. API Secret과 DB 비밀번호는 저장 후 다시 표시하지 않으며,
 웹 루트 밖 `~/.rossi-tools/sms.php`에 소유자 전용 권한으로 저장됩니다.
 
-먼저 cPanel의 **MySQL Databases**에서 데이터베이스와 사용자를 만들고 모든 권한을
-부여한 뒤, 웹 설정 화면에서 연결 정보를 저장하세요. 설정을 저장한 다음 cPanel
-터미널에서 테이블을 한 번 생성합니다.
+호스팅 계정의 MySQL 데이터베이스와 사용자를 확인합니다. SSH가 없는 호스팅에서는
+웹 DB 관리의 가져오기 메뉴로 `database/sms_schema.sql`을 실행한 뒤 웹 설정 화면에서
+연결 정보를 저장합니다. 기존 기록을 옮길 때는 DB 덤프와 원래 `sms.php`의 암호화 키가
+함께 필요합니다. cPanel에서는 **MySQL Databases**에서 권한을 부여하고 웹 설정을
+저장한 뒤 터미널에서 테이블을 생성할 수도 있습니다.
 
 ```bash
 php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/setup-sms-db.php
@@ -226,7 +228,38 @@ php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/unblock-ip.php 2
 
 ## 배포
 
-배포는 다음 순서로 완료합니다.
+### 독립 웹호스팅 계정으로 이전
+
+Apache 2.4와 PHP 8.1 이상, `mod_rewrite`, `.htaccess` 지원이 필요합니다.
+SMS에는 MySQL과 PHP의 PDO MySQL, cURL, OpenSSL 확장이 필요합니다.
+
+1. 기존 홈의 `.rossi-tools`와 MySQL 덤프를 별도로 백업합니다. 단축 주소의 원본
+   매핑은 `short-links.json`에 있습니다. 기존 SMS 예약은 SOLAPI에서 상태를 확인하고
+   중복 등록하지 않습니다.
+2. `tests/check-hosting-paths.sh` 실행 후 `bin/package-web.sh`로 현재 커밋의
+   공개 파일을 묶습니다. 출력되는 ZIP을 로컬에서 풀고 새 계정에 `public_html/`의
+   내용과 숨김 파일 `.htaccess`까지 올립니다. 다른 사이트의 루트와 공유하지 않습니다.
+3. 계정 홈의 `.rossi-tools/`는 `public_html/`과 같은 높이에 둡니다. 디렉터리 권한은
+   700, 비공개 파일은 600으로 설정합니다. 기존 설정이 있으면 복원하고 새 DB의
+   접속 정보만 갱신합니다. 세션과 잠금 파일은 복사하지 않습니다.
+4. 기존 설정이 없고 서버 터미널도 없으면 로컬에서 아래 명령을 실행합니다.
+   생성한 `security.php`와 `cron-token.php`를 새 계정의 `.rossi-tools/`에만 올립니다.
+   새 토큰은 cron-job.org에서 해당 작업의 요청 헤더에 설정합니다.
+
+```bash
+umask 077
+private_home=$(mktemp -d)
+HOME="$private_home" php bin/set-password.php
+HOME="$private_home" php bin/set-cron-token.php
+```
+
+5. 새 계정의 기본 폴더에 `rossiuk.xyz`와 `www.rossiuk.xyz`를 연결합니다.
+   새 DNS에 기존 사용 레코드를 옮기고 두 주소의 A 레코드를 새 계정 IP로 설정합니다.
+   새 네임서버의 응답을 확인하고 등록업체에서 네임서버를 변경합니다.
+6. 두 주소의 인증서를 발급한 뒤 HTTPS 로그인, 도구 페이지, 단축 주소 이동,
+   예약 작업의 HTTP 204 응답을 확인합니다. 호스팅 기본 주소의 HTTP 403은 정상입니다.
+
+### 기존 cPanel 계정
 
 1. 검사한 변경만 커밋하고 `origin/main`에 푸시합니다.
 2. 변경 성격에 맞는 주석 태그를 생성하고 원격에 푸시합니다.

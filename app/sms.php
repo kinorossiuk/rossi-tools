@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/private-dir.php';
+
 const ROSSI_SMS_TIMEZONE = 'Asia/Seoul';
 const ROSSI_SMS_CONFIG_FILE = 'sms.php';
 
@@ -15,19 +17,9 @@ final class RossiSmsProviderException extends RuntimeException
     }
 }
 
-function rossi_sms_home(): string
-{
-    $home = getenv('HOME');
-    if (is_string($home) && $home !== '') {
-        return rtrim($home, '/');
-    }
-
-    return dirname(__DIR__, 3);
-}
-
 function rossi_sms_security_dir(): string
 {
-    return rossi_sms_home() . '/.rossi-tools';
+    return rossi_private_dir();
 }
 
 function rossi_sms_config_path(): string

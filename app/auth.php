@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/private-dir.php';
+
 const ROSSI_MAX_ATTEMPTS = 5;
 const ROSSI_ATTEMPT_WINDOW = 900;
 const ROSSI_BLOCK_SECONDS = 1800;
@@ -17,12 +19,7 @@ function rossi_security_dir(): string
         return rtrim($configured, '/');
     }
 
-    $home = getenv('HOME');
-    if (!is_string($home) || $home === '') {
-        $home = dirname(__DIR__, 3);
-    }
-
-    return rtrim($home, '/') . '/.rossi-tools';
+    return rossi_private_dir();
 }
 
 function rossi_read_attempt(string $path): array

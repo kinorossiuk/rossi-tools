@@ -9,6 +9,7 @@
 !.env.example
 
 # Local configs & secrets
+.rossi-tools/
 *config.local.*
 *secret*
 !*.md

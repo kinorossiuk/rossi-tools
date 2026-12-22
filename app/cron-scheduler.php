@@ -1,22 +1,14 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/private-dir.php';
+
 const ROSSI_CRON_TIMEZONE = 'Asia/Seoul';
 const ROSSI_CRON_MAX_RUNTIME_SECONDS = 20;
 
-function rossi_cron_home(): string
-{
-    $home = getenv('HOME');
-    if (is_string($home) && $home !== '') {
-        return rtrim($home, '/');
-    }
-
-    return dirname(__DIR__, 3);
-}
-
 function rossi_cron_private_dir(): string
 {
-    return rossi_cron_home() . '/.rossi-tools';
+    return rossi_private_dir();
 }
 
 function rossi_cron_prepare_private_dir(): bool
