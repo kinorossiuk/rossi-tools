@@ -9,8 +9,11 @@ LimitRequestBody 32768
 
 <IfModule mod_rewrite.c>
   RewriteEngine On
+  # The shared-host storage option requires this rule on every request.
+  RewriteRule ^\.rossi-tools(?:/|$) - [F,L,NC]
+  RewriteRule ^ - [E=ROSSI_PRIVATE_GUARD:1]
   # Keep the hosting provider's default hostname and arbitrary Host headers out.
-  RewriteCond %{HTTP_HOST} !^(?:www\.)?rossiuk\.xyz(?::[0-9]+)?$ [NC]
+  RewriteCond %{HTTP_HOST} !^rossiuk\.xyz(?::[0-9]+)?$ [NC]
   RewriteRule ^ - [F,L]
   # Let the hosting provider validate HTTP-01 before the first HTTPS certificate exists.
   RewriteRule ^\.well-known/acme-challenge/[a-zA-Z0-9_-]+$ - [END]

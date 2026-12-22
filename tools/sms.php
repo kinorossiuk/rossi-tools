@@ -151,7 +151,7 @@ $smsJsVersion = (string) (filemtime(__DIR__ . '/../static/sms.js') ?: '1');
       <label>허용 수신번호 <input name="allowed_recipients" required value="<?= e($allowed) ?>" placeholder="01012345678, 01098765432"><span>쉼표로 구분합니다. 이 목록 밖 번호는 예약할 수 없습니다.</span></label>
       <label>하루 예약 한도 <input name="daily_max" required inputmode="numeric" value="<?= e((string) ($limits['daily_max'] ?? '20')) ?>"></label>
       <button class="primary" type="submit">설정 안전하게 저장</button>
-      <p class="hint">저장된 MySQL 연결 정보와 API 비밀정보는 다시 화면에 표시되지 않으며, 비워두면 현재 값을 유지합니다. 웹 루트 밖 <code>~/.rossi-tools/sms.php</code>에 600 권한으로 저장됩니다.</p>
+      <p class="hint">저장된 MySQL 연결 정보와 API 비밀정보는 다시 화면에 표시되지 않으며, 비워두면 현재 값을 유지합니다. 계정 소유자만 읽고 쓸 수 있도록 보호 폴더의 <code>sms.php</code>에 600 권한으로 저장됩니다.</p>
     </form>
   </details>
 

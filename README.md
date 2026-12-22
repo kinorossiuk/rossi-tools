@@ -71,7 +71,7 @@ WebM 생성은 `MediaRecorder`를 사용하는 Chrome 또는 Edge에서 가장 �
 
 `/tools/sms/`의 설정 화면에서 MySQL 연결 정보, SOLAPI API Key/Secret, 활성 발신번호,
 허용 수신번호를 입력합니다. API Secret과 DB 비밀번호는 저장 후 다시 표시하지 않으며,
-웹 루트 밖 `~/.rossi-tools/sms.php`에 소유자 전용 권한으로 저장됩니다.
+보호 폴더의 `sms.php`에 소유자 전용 권한으로 저장됩니다.
 
 호스팅 계정의 MySQL 데이터베이스와 사용자를 확인합니다. SSH가 없는 호스팅에서는
 웹 DB 관리의 가져오기 메뉴로 `database/sms_schema.sql`을 실행한 뒤 웹 설정 화면에서
@@ -104,7 +104,7 @@ QR 인코딩에는 `qrcode-generator` v2.0.4(MIT)를 `static/vendor/`에 포함�
 
 - `http` 또는 `https` URL만 허용하며, 프로토콜을 생략하면 `https://`를 붙임
 - 외부 API를 호출하지 않으며, 생성·목록·삭제는 로그인한 사용자만 가능
-- 원본 URL과 자체 단축 링크 메타데이터는 웹 루트 밖 `~/.rossi-tools/short-links.json`에 저장
+- 원본 URL과 자체 단축 링크 메타데이터는 보호 폴더의 `short-links.json`에 저장
 - `token`, `key`, `secret`, `password`, `session`, `code` 등 민감 쿼리값이 포함된 URL은 생성 차단
 - 단축 주소는 공개 공유용이므로 개인정보·인증정보가 든 URL은 사용할 수 없음
 - 자체 도메인과 서버 저장 공간이 유지되는 동안 호출 횟수 제한 없이 사용할 수 있음
@@ -150,11 +150,11 @@ QR 인코딩에는 `qrcode-generator` v2.0.4(MIT)를 `static/vendor/`에 포함�
 실행합니다. 일정 판단은 마지막 성공 시각을 기준으로 하므로 외부 호출이 조금
 늦어져도 작업을 놓치지 않습니다.
 
-- 5분 간격으로 `~/.rossi-tools/cron-status.json` 갱신
+- 5분 간격으로 보호 폴더의 `cron-status.json` 갱신
 - 매일 03:20 이후 처음 호출될 때 1 MiB 초과 로그를 최근 256 KiB로 정리
 - 전역 파일 잠금으로 중복 요청 차단
 - 작업별 실패 기록 및 재시도 간격 적용
-- 토큰 해시, 실행 상태와 로그는 모두 `~/.rossi-tools`에 저장
+- 토큰 해시, 실행 상태와 로그는 모두 보호 폴더에 저장
 
 배포 후 전용 토큰을 생성합니다. 출력된 원본 토큰은 서버에 저장되지 않으며 다시
 표시할 수 없습니다.
@@ -192,7 +192,7 @@ cat /home/hkz3dtrsnk2pyzow/.rossi-tools/cron-status.json
 - 12시간 동안 활동이 없으면 세션 만료
 - CSRF 방지, 보안 쿠키, CSP 및 주요 보안 헤더 적용
 - 예약 작업 엔드포인트는 별도 256비트 토큰과 POST 요청으로만 실행
-- 비밀번호 해시는 공개 저장소가 아닌 계정 홈의 `.rossi-tools/security.php`에 저장
+- 비밀번호 해시는 보호 폴더의 `security.php`에 저장
 
 ## 최초 비밀번호 설정
 
@@ -212,7 +212,7 @@ php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/set-password.php
 php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/add-password.php
 ```
 
-추가 비밀번호도 12자 이상이어야 하며, 실행 후 기존·추가 비밀번호 모두 로그인에 사용할 수 있습니다. 비밀번호 해시는 계정 홈의 `.rossi-tools/security.php`에만 저장됩니다.
+추가 비밀번호도 12자 이상이어야 하며, 실행 후 기존·추가 비밀번호 모두 로그인에 사용할 수 있습니다. 비밀번호 해시는 보호 폴더의 `security.php`에만 저장됩니다.
 
 관리자가 차단됐을 때는 아래 명령으로 모든 IP 잠금 기록만 초기화할 수 있습니다.
 
@@ -253,11 +253,27 @@ HOME="$private_home" php bin/set-password.php
 HOME="$private_home" php bin/set-cron-token.php
 ```
 
-5. 새 계정의 기본 폴더에 `rossiuk.xyz`와 `www.rossiuk.xyz`를 연결합니다.
-   새 DNS에 기존 사용 레코드를 옮기고 두 주소의 A 레코드를 새 계정 IP로 설정합니다.
+5. 새 계정의 기본 폴더에 `rossiuk.xyz`만 연결합니다.
+   새 DNS에 기존 사용 레코드를 옮기고 루트 도메인의 A 레코드를 새 계정 IP로 설정합니다.
    새 네임서버의 응답을 확인하고 등록업체에서 네임서버를 변경합니다.
-6. 두 주소의 인증서를 발급한 뒤 HTTPS 로그인, 도구 페이지, 단축 주소 이동,
+6. 루트 도메인의 인증서를 발급한 뒤 HTTPS 로그인, 도구 페이지, 단축 주소 이동,
    예약 작업의 HTTP 204 응답을 확인합니다. 호스팅 기본 주소의 HTTP 403은 정상입니다.
+
+### 계정 홈에 쓰기 권한이 없는 공유 호스팅
+
+기본 보호 폴더는 웹 루트 밖의 `~/.rossi-tools`입니다. 이 경로가 있으면 항상 우선합니다.
+계정 홈에 쓸 수 없는 전용 계정에서만 다음 절차로 3단계의 경로를 대체합니다.
+
+1. 루트의 `.htaccess`를 설치하고 `public_html/.rossi-tools`를 소유자 전용 권한 700으로
+   만듭니다. `bin/protected-storage.htaccess`를 해당 폴더에 `.htaccess`로 복사하고
+   600으로 설정합니다. 보호 폴더와 설정 파일은 공개 ZIP과 Git에서 제외합니다.
+2. 설정을 올리기 전에 민감한 내용이 없는 시험 파일을 600으로 넣습니다. PHP의 읽기와
+   쓰기가 가능하고 연결된 모든 주소에서 HTTP와 HTTPS로 파일 접근이 차단되는지
+   확인합니다. 차단되지 않으면 설치를 중단합니다. 확인 후 시험 파일을 제거합니다.
+3. 두 해시 파일을 보호 폴더에 600으로 설치합니다. 비밀번호와 토큰 원문은 올리지 않습니다.
+   서버에서 웹 접근 제한이 해제되면 파일이 노출될 수 있으므로 웹 서버나 권한이 변경될 때마다
+   차단을 다시 확인합니다. 루트의 재작성 규칙이나 보호 폴더 권한이 맞지 않으면 앱이
+   저장소 사용을 거부합니다. CLI에서 설정을 만들 때는 로컬의 별도 홈을 사용합니다.
 
 ### 기존 cPanel 계정
 
