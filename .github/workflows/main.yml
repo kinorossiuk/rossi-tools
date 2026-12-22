@@ -1,0 +1,22 @@
+name: iwinv 연결 확인
+on: workflow_dispatch
+permissions: {}
+  
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: DNS 확인
+        run: |
+          ip=$(getent ahostsv4 rossiweb.iwinv.net | awk '{print $1}' | sort -u)
+          test "$ip" = "115.68.168.181"
+
+      - name: SSH 22번 포트와 서버 지문 확인
+        shell: bash
+        run: |
+          set -euo pipefail
+          key=$(ssh-keyscan -4 -T 10 -p 22 -t ed25519 115.68.168.181 2>/dev/null)
+          fp=$(echo "$key" | ssh-keygen -lf - -E sha256 | awk '{print $2}')
+          test "$fp" = "SHA256:hPXQVVS6Meof+nlXugPV0Lzm4BdEIVe6yRJT0fZtux4"
+          echo "SSH 확인 성공. 로그인하지 않았습니다."
