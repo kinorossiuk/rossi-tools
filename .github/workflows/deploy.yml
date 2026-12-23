@@ -46,6 +46,9 @@ jobs:
           for file in static/*.js; do node --check "$file"; done
           sh tests/check-hosting-paths.sh
           /usr/bin/python3 -IB tests/deploy_iwinv.py -b
+      - name: 운영 환경 진입 전 공개 패키지 검사
+        if: steps.release.outputs.base != ''
+        run: sh bin/package-web.sh HEAD
 
   publish:
     needs: verify

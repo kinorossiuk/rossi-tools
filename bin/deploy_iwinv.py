@@ -9,6 +9,7 @@ import os
 import re
 import socket
 import stat
+import sys
 import time
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -18,6 +19,13 @@ PRIVATE = PUBLIC / ".rossi-tools"
 IP = "115.68.168.181"
 HOST_KEY = "SHA256:hPXQVVS6Meof+nlXugPV0Lzm4BdEIVe6yRJT0fZtux4"
 SITE = "rossiuk.xyz"
+
+# These tools belong under dev-tools/, outside the iwinv web archive.
+# Check the archive itself, including assets that could be served without PHP.
+DEV_TOOL_FILE = re.compile(r"(?:^|/)(?:api|automation)(?:[._/-]|$)", re.I)
+DEV_TOOL_ROUTE = re.compile(
+    rb"(?:\b(?:dev-)?tools/|[?#&]tool=|\btool:)(?:api|automation)(?![a-z0-9])", re.I)
+DEV_TOOL_KEY = re.compile(rb"""['"](?:api|automation)(?:[-_][\w-]+)?['"]\s*=>""", re.I)
 
 
 class StopDeployment(Exception):
@@ -44,7 +52,13 @@ def package(path, commit):
             check(allowed, "패키지 경로 확인 필요")
             check(entry.filename == "public_html/" + name and name not in files
                   and not stat.S_ISLNK(entry.external_attr >> 16), "패키지 항목 확인 필요")
-            files[name] = archive.read(entry)
+            check(not DEV_TOOL_FILE.search(name), f"운영 제외 도구 파일 발견 {name}")
+            data = archive.read(entry)
+            if name.endswith((".php", ".js", ".css")) or name == ".htaccess":
+                check(not DEV_TOOL_ROUTE.search(data), f"운영 제외 도구 경로 발견 {name}")
+            if name == "app/tools.php":
+                check(not DEV_TOOL_KEY.search(data), "운영 제외 도구 등록 발견")
+            files[name] = data
     check({"index.php", "app/auth.php", ".htaccess"} <= files.keys(), "필수 파일 누락")
     check(b"RewriteRule ^\\.rossi-tools(?:/|$) - [F,L,NC]" in files[".htaccess"],
           "보호 폴더 접근 차단 규칙 누락")
@@ -251,6 +265,17 @@ def run():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        # Archive construction runs before the deployment secret is available.
+        # Never fall through to a real deployment on an invalid argument.
+        if len(sys.argv) != 4 or sys.argv[1] != "--check-package":
+            raise SystemExit("검사에는 --check-package ZIP COMMIT 인수가 필요합니다.")
+        try:
+            package(sys.argv[2], sys.argv[3])
+        except StopDeployment as exc:
+            raise SystemExit(f"운영 패키지 검사 실패 ({exc})") from None
+        raise SystemExit(0)
+
     try:
         report = run()
     except Exception as exc:

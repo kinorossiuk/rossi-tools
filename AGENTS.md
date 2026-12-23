@@ -7,6 +7,12 @@
 - GitHub 푸시는 SSH 원격 `git@github.com:kinorossiuk/wp_sms_api_reminder.git`와 `/home/puyen/.ssh/wp_sms_api_reminder` 키를 `IdentitiesOnly=yes`로 사용한다. 키 내용·비밀값은 출력하거나 커밋하지 않는다.
 - GitHub 키 지문은 `SHA256:yDdYXy8gPdmkryrh8YBCW2huaZwYXbigdlE0cwEI3h4`이다. 기존 SSH 원격은 현재 저장소로 연결된다.
 
+## 현재 운영 서버에서 제외하는 도구
+
+- 자동화 작성 도구는 `feature/automation-tool`의 `dev-tools/automation/`, API 도구는 `feature/api-tool`의 `dev-tools/api/`에서 별도로 개발한다. 각 기능 브랜치로만 푸시하며 두 도구를 `main`이나 iwinv 운영 릴리스에 포함하지 않는다.
+- 두 도구의 화면, 요청 처리 코드와 정적 파일은 모두 공개 패키지 밖에 둔다. 운영 도구 목록, 바로가기, 분할 화면에 등록하지 않는다. 분할 탭 이름, URL 매개변수나 로컬 설정으로 활성화하지 않는다.
+- `sh bin/package-web.sh HEAD`와 `/usr/bin/python3 -IB tests/deploy_iwinv.py -b`로 운영 패키지를 검사한다. 두 도구가 감지되면 해당 코드를 개발 전용 경로로 옮긴다.
+
 ## 완료 및 배포
 
 - 코드 변경 작업을 마칠 때 최종 응답에 `배포 상태`를 반드시 적는다.

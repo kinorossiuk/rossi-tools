@@ -13,7 +13,7 @@
 
 - Apache 2.4, PHP 8.1 이상, HTTPS, `.htaccess` 적용 권한과 `mod_rewrite`·`mod_headers`가 필요합니다. SMS를 쓰려면 MySQL과 PHP 확장 PDO MySQL·cURL·OpenSSL을 준비합니다.
 - [루트 .htaccess](../.htaccess)는 `rossiuk.xyz`만 허용하고 HTTP를 HTTPS로 보냅니다. 호스팅 기본 주소에서는 403이 정상입니다. 다른 도메인에 설치할 때는 호스트 조건과 리디렉션 주소, 도구의 주소 표기, 배포 대상과 검증 경로를 함께 검토하세요.
-- 명령은 웹 루트 밖에 둔 저장소의 최상위 디렉터리에서 실행합니다. 경로 검사에는 PHP CLI가, 공개 파일 패키지에는 Git과 커밋된 소스가 필요합니다.
+- 명령은 웹 루트 밖에 둔 저장소의 최상위 디렉터리에서 실행합니다. 경로 검사에는 PHP CLI가, 공개 파일 패키지에는 Git과 커밋된 소스, Python 3.9 이상이 필요합니다. 패키지 검사는 Python 표준 라이브러리만 사용합니다.
 
 ```bash
 sh tests/check-hosting-paths.sh
@@ -23,6 +23,12 @@ sh bin/package-web.sh HEAD
 [패키지 스크립트](../bin/package-web.sh)가 출력한 ZIP에서 `public_html/`과 숨김 파일 `.htaccess`를 확인합니다.
 ZIP에는 해당 커밋의 웹 실행 파일만 들어갑니다. 작업 중인 변경, Git 이력, 문서, 테스트, `bin/`, DB 스키마와 운영 설정은 포함되지 않습니다.
 새 계정에는 다른 사이트와 분리한 웹 루트를 사용합니다. ZIP의 `public_html/` 안에 있는 파일과 폴더를 `.htaccess`까지 포함해 웹 루트에 설치하고 보호 폴더까지 준비한 뒤 서비스를 공개하세요.
+
+### 운영에서 제외하는 도구
+
+자동화 작성 도구와 API 도구는 각각 `dev-tools/automation/`과 `dev-tools/api/`에서 개발합니다. 두 디렉터리는 공개 ZIP에 들어가지 않습니다. `rossiuk.xyz`에서는 분할 탭을 `sandbox`나 `cbt`로 바꿔도 두 도구를 사용할 수 없습니다.
+
+패키지 검사에서 두 도구의 파일명, 도구 목록의 등록 키, 직접 링크와 분할 바로가기를 확인합니다. 공개 파일에서 해당 항목을 발견하면 ZIP 생성을 중단합니다. 운영 배포 시 `verify`에서 먼저 검사하고 `publish`에서도 서버에 연결하기 전에 다시 확인합니다. 오류가 나면 해당 파일과 등록 코드를 개발 전용 경로로 옮긴 뒤 다시 검사하세요.
 
 ### 보호 폴더
 
