@@ -6,7 +6,8 @@
   const byId = id => document.getElementById(id);
   const store = window.RossiWorkLinks;
   const storageKey = 'rossi-tools-split-v1';
-  const defaultPhases = ['sandbox', 'cbt', '리글'];
+  const defaultPhases = ['sandbox', 'cbt', '운영'];
+  const previousProductionName = '\uB9AC\uAE00';
   const maxPanes = 6;
   const equalThirds = [33.33, 66.67];
   const tabs = byId('phase-tabs');
@@ -151,13 +152,27 @@
     };
   }
 
+  function availableTabName(entries, name) {
+    let candidate = name;
+    let n = 2;
+    while (entries.some(tab => tab.name === candidate)) candidate = name + ' ' + n++;
+    return candidate;
+  }
+
   function load() {
     try {
       savedLayout = localStorage.getItem(storageKey);
       const saved = JSON.parse(savedLayout);
       if (Array.isArray(saved?.tabs) && saved.tabs.length && saved.tabs.every(tab => tab && cleanName(tab.name))) {
         const active = Number.isInteger(saved.active) ? clamp(saved.active, 0, saved.tabs.length - 1) : 0;
-        return { active, tabs: saved.tabs.map(makeTab), showSources: saved.showSources !== false };
+        const restored = saved.tabs.map(makeTab);
+        // Older layouts have no phase IDs. Match the retired default exactly
+        // and only once, so a later manual rename or deletion stays in effect.
+        if (saved.phaseNamesVersion == null) {
+          const previous = restored.find(tab => tab.name === previousProductionName);
+          if (previous) previous.name = availableTabName(restored, defaultPhases[2]);
+        }
+        return { active, tabs: restored, showSources: saved.showSources !== false };
       }
     } catch { /* A new layout also works in memory. */ }
     // Only seed new workspaces. Saved names, filters and deletions take precedence.
@@ -189,7 +204,7 @@
         const item = sources.get(key);
         return typeof key === 'string' && item?.canEmbed && !item.openInSplit;
       }))];
-      const value = JSON.stringify({ ...state, windowOnly });
+      const value = JSON.stringify({ ...state, phaseNamesVersion: 2, windowOnly });
       if (!overwrite && latest !== savedLayout && latest !== value) {
         status.textContent = '다른 창에서 설정이 변경되어 자동 저장을 멈췄습니다.';
         status.classList.add('error');
@@ -1032,11 +1047,8 @@
   const key = params.has('link') ? 'link:' + params.get('link') : 'tool:' + params.get('tool');
   if (sources.has(key) && !visible().includes(key)) {
     if (!visible().includes(null)) {
-      const name = sources.get(key).name.slice(0, 24);
-      let candidate = name;
-      let n = 2;
-      while (state.tabs.some(tab => tab.name === candidate)) candidate = name + ' ' + n++;
-      state.active = state.tabs.push(makeTab({ name: candidate })) - 1;
+      const name = availableTabName(state.tabs, sources.get(key).name.slice(0, 24));
+      state.active = state.tabs.push(makeTab({ name })) - 1;
     }
     current().slots[visible().indexOf(null)] = key;
   }

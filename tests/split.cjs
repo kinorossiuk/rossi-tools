@@ -511,7 +511,7 @@ async function run() {
   assert.equal(await frame(1).locator('.topbar').count(), 0);
   assert.deepEqual(remote, ['sandbox.example.test']);
   const names = () => page.getByRole('tab').allTextContents();
-  const defaults = ['sandbox', 'cbt', '리글'];
+  const defaults = ['sandbox', 'cbt', '운영'];
   assert.deepEqual(await names(), defaults);
   assert.deepEqual((await stored()).tabs.map(tab => tab.count), [2, 2, 2]);
   assert.equal(await phase('sandbox').getAttribute('aria-selected'), 'true');
@@ -698,19 +698,19 @@ async function run() {
   assert.equal(await grid.locator('iframe').count(), 0);
   await count(3);
   await page.click('#phase-edit');
-  await nameTab('리글 임시');
+  await nameTab('운영 임시');
   await phase('cbt').click();
   assert.equal((await stored()).active, 1);
   remote.length = 0;
   await page.reload();
   await frame(0).locator('#query').waitFor();
   assert.deepEqual(remote, ['cbt.example.test']);
-  assert.deepEqual(await names(), ['sandbox', 'cbt', '리글 임시']);
+  assert.deepEqual(await names(), ['sandbox', 'cbt', '운영 임시']);
   assert.equal(await grid.locator('[data-axis=x]').getAttribute('aria-valuenow'), '55');
-  await phase('리글 임시').click();
+  await phase('운영 임시').click();
   assert.equal(await visiblePanes(), 3);
   await page.click('#phase-edit');
-  await nameTab('리글');
+  await nameTab('운영');
   await phase('sandbox').click();
   await frame(0).locator('#query').waitFor();
   await frame(1).locator('#json-input').waitFor();
@@ -1064,19 +1064,60 @@ async function run() {
   await page.evaluate(([links, layout]) => {
     localStorage.removeItem(layout);
     localStorage.setItem(links, JSON.stringify({
-      filters: [{ id: 'one', name: 'SANDBOX' }, { id: 'two', name: 'cbt' }, { id: 'three', name: '리글' }],
+      filters: [{ id: 'one', name: 'SANDBOX' }, { id: 'two', name: 'cbt' }, { id: 'three', name: '운영' }],
       links: [],
     }));
   }, [linkKey, layoutKey]);
   await page.reload();
+  assert.deepEqual(await names(), defaults);
   assert.deepEqual((await stored()).tabs.map(tab => tab.filterId), ['one', 'two', 'three']);
+  const fresh = await stored();
+  const previousName = '\uB9AC\uAE00';
+  const restore = async (tabs, active, showSources = false) => {
+    await page.evaluate(([key, layout]) => localStorage.setItem(key, JSON.stringify(layout)),
+      [layoutKey, { active, tabs, showSources }]);
+    await page.reload();
+  };
+  // An existing workspace can have removed earlier tabs and kept hidden panes.
+  const oldTab = { ...fresh.tabs[2], name: previousName, count: 1,
+    slots: ['tool:json', null, null, null, null, { type: 'url', url: initialUrl, openInSplit: true }],
+    layouts: { 6: { stacked: true, x: 57, y: 41, cuts: [32, 69] } } };
+  const custom = { ...fresh.tabs[0], name: '주문 확인' };
+  const registryBeforeRename = await registry();
+  remote.length = 0;
+  await restore([custom, oldTab], 1);
+  await frame(0).locator('#json-input').waitFor();
+  assert.deepEqual(await names(), [custom.name, '운영']);
+  assert.equal(await phase('운영').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.title(), '운영 · 화면 분할 · ROSSI TOOLS');
+  assert.equal(await page.inputValue('#source-filter'), 'three');
+  const migrated = await stored();
+  assert.equal(migrated.active, 1);
+  assert.equal(migrated.showSources, false);
+  assert.deepEqual(migrated.tabs, [custom, { ...oldTab, name: '운영' }]);
+  await page.reload();
+  assert.deepEqual(await stored(), migrated);
+  assert.deepEqual(remote, []);
+  assert.equal(await registry(), registryBeforeRename);
+
+  // A user-created name must keep its workspace. A later manual rename wins.
+  await restore([oldTab, { ...custom, name: '운영' }, { ...custom, name: '운영 2' }], 0);
+  assert.deepEqual(await names(), ['운영 3', '운영', '운영 2']);
+  assert.deepEqual((await stored()).tabs[0], { ...oldTab, name: '운영 3' });
+  await page.click('#phase-edit');
+  await nameTab(previousName);
+  await page.reload();
+  assert.deepEqual(await names(), [previousName, '운영', '운영 2']);
+  await restore(fresh.tabs, fresh.active, fresh.showSources);
+  assert.deepEqual(await names(), defaults);
+  console.log(engine, 'production tab migration preserves saved panes, filters, deletions and custom names OK');
   await phase('cbt').click();
   await page.selectOption('#source-filter', '');
   await page.click('#phase-edit');
   page.once('dialog', d => d.accept());
   await page.click('#phase-delete');
   await page.reload();
-  assert.deepEqual(await names(), ['sandbox', '리글']);
+  assert.deepEqual(await names(), ['sandbox', '운영']);
   assert.equal(await page.inputValue('#source-filter'), 'three');
   console.log(engine, 'phase defaults, matching filters, saved names and deletions OK');
 
