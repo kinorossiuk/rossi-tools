@@ -105,6 +105,15 @@ body:has(.split-view) { min-height: 0; }
 .source-list small { font-size: .72rem; color: var(--muted); font-weight: 400; }
 .tool-symbol { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 6px; color: var(--acid); background: #2a3223; font: 650 .8rem ui-monospace, monospace; }
 .split-sources p { padding: 8px 4px; margin: 0; color: var(--muted); font-size: .76rem; word-break: keep-all; line-height: 1.6; }
+#direct-url-form { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+#direct-url-form label { display: block; margin: 0 0 6px 4px; font-size: .8rem; font-weight: 650; }
+.direct-url-row { display: flex; gap: 5px; }
+#direct-url { min-width: 0; }
+.direct-url-row button, .direct-url-row button:enabled:hover { background: var(--acid); color: var(--bg); }
+#direct-url-form p { padding: 0 4px; margin-top: 6px; font-size: .72rem; line-height: 1.45; }
+#direct-url-error { color: var(--danger); }
+#direct-url-error:empty { display: none; }
+#direct-url[aria-invalid=true] { border-color: var(--danger); }
 .source-hint { margin-top: auto !important; border-top: 1px solid var(--line); }
 
 /* CSS placement lets live frames stay attached when the order changes. */
@@ -237,7 +246,7 @@ body:has(.split-view) { min-height: 0; }
   .show-sources .source-shade { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: 0; background: #06080499; z-index: 3; }
   .show-sources .source-shade:hover { background: #06080499; }
   .source-list button { min-height: 44px; }
-  #source-search { font-size: 1rem; }
+  #source-search, #direct-url { font-size: 1rem; }
 }
 @media (max-width: 680px) {
   .split-view { --gap: 8px; }
@@ -271,6 +280,8 @@ body:has(.split-view) { min-height: 0; }
   .phase-buttons button { padding: 0 8px; }
 }
 @media (max-height: 520px) {
+  .split-sources { overflow-y: auto; }
+  .source-groups { overflow: visible; }
   .source-hint { display: none; }
   .split-header, .split-toolbar { min-height: 40px; }
   #phase-tabs button { min-height: 36px; }

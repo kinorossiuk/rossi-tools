@@ -10,6 +10,8 @@
   const tabs = byId('phase-tabs');
   const boards = byId('split-boards');
   const sources = new Map();
+  const address = byId('direct-url');
+  const addressError = byId('direct-url-error');
   const search = byId('source-search');
   const filter = byId('source-filter');
   const sidebar = byId('split-sources');
@@ -21,6 +23,7 @@
   const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
   const ratio = n => Number.isFinite(n) ? clamp(n, 20, 80) : 50;
   const cleanName = name => typeof name === 'string' ? store.cleanName(name, 30) : '';
+  const isDirect = slot => slot?.type === 'url';
   let selected = 0;
   let zoom = null;
   let board;
@@ -28,7 +31,7 @@
   let savedLayout = null;
   let storageReadFailed = false;
 
-  // Keep link URLs in the existing link store. Never turn saved tab text into a URL.
+  // Registered sites and tools are always referenced by their existing IDs.
   for (const button of byId('tool-list').children) {
     const key = button.dataset.source;
     sources.set(key, { key, tool: true, name: button.querySelector('.source-name').textContent, url: button.dataset.path });
@@ -63,7 +66,7 @@
     for (const entry of filters) filter.add(new Option(entry.name, entry.id));
     if (filters.some(entry => entry.id === previous)) filter.value = previous;
     filter.hidden = filters.length === 0;
-    for (const [key, item] of sources) if (!item.tool) sources.delete(key);
+    for (const [key, item] of sources) if (!item.tool && !isDirect(key)) sources.delete(key);
     const list = byId('site-list');
     list.replaceChildren();
     for (const link of links.sort((a, b) => Number(b.favorite) - Number(a.favorite))) {
@@ -92,6 +95,35 @@
   }
   readLinks();
 
+  function parseAddress(value) {
+    if (typeof value !== 'string' || !/^https?:\/\/[^\s/\\]/i.test(value.trim())) return null;
+    const url = store.normaliseUrl(value);
+    return url && !url.username && !url.password ? url : null;
+  }
+
+  // A pasted URL belongs to a single slot. Use the slot object as its key
+  // so two panes can open the same address and still be edited independently.
+  function setAddress(url, inline = false, slot = { type: 'url' }) {
+    const canEmbed = store.canEmbed(url);
+    slot.url = url.href;
+    slot.openInSplit = inline === true && canEmbed;
+    sources.set(slot, { key: slot, name: url.host, host: url.host, url: slot.url,
+      canEmbed, openInSplit: slot.openInSplit });
+    return slot;
+  }
+
+  function readSlot(slot) {
+    if (!isDirect(slot)) return sources.has(slot) ? slot : null;
+    const url = parseAddress(slot.url);
+    return url ? setAddress(url, slot.openInSplit) : null;
+  }
+
+  function removeAddress(slot) {
+    if (!isDirect(slot)) return;
+    forgetWindow(slot);
+    sources.delete(slot);
+  }
+
   function makeTab(data) {
     return {
       name: cleanName(data.name),
@@ -100,7 +132,7 @@
       stacked: data.stacked === true,
       x: ratio(data.x),
       y: ratio(data.y),
-      slots: Array.from({ length: 4 }, (_, i) => sources.has(data.slots?.[i]) ? data.slots[i] : null),
+      slots: Array.from({ length: 4 }, (_, i) => readSlot(data.slots?.[i])),
     };
   }
 
@@ -140,7 +172,7 @@
       // Keep window-only layouts safe if a previous version reads them.
       const windowOnly = [...new Set(state.tabs.flatMap(tab => tab.slots).filter(key => {
         const item = sources.get(key);
-        return item?.canEmbed && !item.openInSplit;
+        return typeof key === 'string' && item?.canEmbed && !item.openInSplit;
       }))];
       const value = JSON.stringify({ ...state, windowOnly });
       if (!overwrite && latest !== savedLayout && latest !== value) {
@@ -162,11 +194,29 @@
     if (confirm('다른 창에서 저장한 탭과 분할 설정을 이 창의 설정으로 덮어쓸까요?')) save(true);
   });
 
+  function clearAddressError() {
+    address.removeAttribute('aria-invalid');
+    addressError.textContent = '';
+  }
+
+  function resetAddress(value = '') {
+    if (!address) return;
+    address.value = value;
+    clearAddressError();
+  }
+
   function toggleSources(open, focus = true) {
     root.classList.toggle('show-sources', open);
     byId('toggle-sources').setAttribute('aria-expanded', String(open));
     boards.inert = open && narrow.matches;
-    if (open && focus) search.focus({ preventScroll: true });
+    if (!open) resetAddress();
+    if (open && focus) {
+      const slot = current().slots[selected];
+      resetAddress(isDirect(slot) ? slot.url : '');
+      sidebar.scrollTop = 0;
+      (address || search).focus({ preventScroll: true });
+      address?.select();
+    }
   }
 
   // Position new windows after the entire board has been laid out.
@@ -293,6 +343,16 @@
     }
     // Never recursively launch a saved link to this workspace.
     if (!manual && new URL(item.url).origin === location.origin) return windowStatus(card, 'manual');
+    // Only a confirmed replacement of a direct URL can change a slot's
+    // destination in place. Keep the existing managed popup when possible.
+    if (isDirect(item.key) && entry?.owner && entry.url !== item.url && item.canEmbed &&
+        !entry.asTab && !entry.popup.closed && entry.owner.contentDocument === entry.blank) {
+      try {
+        entry.popup.location.replace(item.url);
+        entry.url = item.url;
+        return raiseWindow(card, entry);
+      } catch { /* A disconnected window cannot be reused. */ }
+    }
     let opened;
     try { opened = launchSite(pane, item); } catch { /* Browser policy may block popups. */ }
     if (!opened) return windowStatus(card, 'blocked');
@@ -367,9 +427,10 @@
     }
     const pick = pane.querySelector('.pane-pick');
     pick.draggable = !!item;
-    pick.title = item ? item.name + (item.host ? ' · ' + item.host : '') + ' · 클릭해서 변경, 끌어서 위치 교환' : '이 칸에 열 항목 선택';
+    const host = isDirect(item?.key) ? '' : item?.host || '';
+    pick.title = item ? item.name + (host ? ' · ' + host : '') + ' · 클릭해서 변경, 끌어서 위치 교환' : '이 칸에 열 항목 선택';
     pane.querySelector('.pane-name').textContent = item?.name || '화면 선택';
-    pane.querySelector('.pane-host').textContent = item?.host || '';
+    pane.querySelector('.pane-host').textContent = host;
     pane.querySelector('.pane-link').hidden = !item;
     pane.querySelector('.pane-window').hidden = !item;
     pane.querySelector('.pane-clear').hidden = !item;
@@ -423,6 +484,12 @@
   function changeLinkMode(pane, openInSplit) {
     const item = loaded.get(pane);
     if (!item?.canEmbed) return;
+    if (isDirect(item.key)) {
+      setAddress(new URL(item.url), openInSplit, item.key);
+      layout();
+      pane.querySelector(openInSplit ? '.pane-mode' : '.window-launch')?.focus();
+      return;
+    }
     const registry = store.readState();
     const link = registry.links.find(entry => entry.id === item.id && entry.url === item.url);
     if (!link) {
@@ -504,6 +571,7 @@
   }
 
   function selectSlot(index) {
+    if (address?.value && !board.querySelector('[data-slot="' + index + '"].selected')) resetAddress();
     selected = index;
     byId('source-target').textContent = (selected + 1) + '번 화면에 열기';
     for (const pane of board.querySelectorAll('.split-pane')) {
@@ -559,10 +627,22 @@
     }
   }
 
-  function assign(index, key) {
-    const old = sources.get(current().slots[index]);
-    if (old && old.key !== key && !confirm('“' + old.name + '” 화면을 ' + (key ? '바꿀까요?' : '비울까요?') + ' 저장하지 않은 입력은 사라집니다.')) return;
+  function assign(index, selection) {
+    const slot = current().slots[index];
+    const old = sources.get(slot);
+    if (selection instanceof URL && isDirect(slot) && selection.href === slot.url) {
+      if (!slot.openInSplit) openWindow(board.querySelector('[data-slot="' + index + '"]'), 'show');
+      resetAddress();
+      if (narrow.matches) toggleSources(false);
+      return;
+    }
+    if (old && old.key !== selection && !confirm('“' + old.name + '” 화면을 ' + (selection ? '바꿀까요?' : '비울까요?') + ' 저장하지 않은 입력은 사라집니다.')) return;
+    const key = selection instanceof URL
+      ? setAddress(selection, false, isDirect(slot) ? slot : undefined)
+      : selection;
+    if (key !== slot) removeAddress(slot);
     current().slots[index] = key;
+    resetAddress();
     if (!key) zoom = null;
     const next = visible().indexOf(null);
     selected = key && zoom === null && next >= 0 ? next : index;
@@ -623,6 +703,7 @@
     }
     board = grids.get(tab);
     board.hidden = false;
+    resetAddress();
     search.value = '';
     filter.value = tab.filterId;
     filterList();
@@ -688,6 +769,7 @@
     dialog.close();
     board.remove();
     grids.delete(current());
+    current().slots.forEach(removeAddress);
     state.tabs.splice(state.active, 1);
     activate(Math.min(state.active, state.tabs.length - 1));
   });
@@ -725,6 +807,18 @@
     layout();
     board.querySelector('.selected').scrollIntoView({ block: 'start' });
   }));
+  address?.addEventListener('input', clearAddressError);
+  byId('direct-url-form')?.addEventListener('submit', event => {
+    event.preventDefault();
+    const url = parseAddress(address.value);
+    if (!url) {
+      addressError.textContent = '로그인 정보가 없는 http:// 또는 https:// 주소를 입력하세요.';
+      address.setAttribute('aria-invalid', 'true');
+      address.focus();
+      return;
+    }
+    assign(selected, url);
+  });
   search.addEventListener('input', filterList);
   filter.addEventListener('change', () => {
     current().filterId = filter.value;

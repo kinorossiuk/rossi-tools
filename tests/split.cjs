@@ -147,6 +147,81 @@ async function run() {
   }
   console.log(engine, 'authenticated panel, workspace, unknown route and login policies OK');
 
+  // Deployment URLs can change before a site is ever registered.
+  await page.goto(split);
+  const address = page.locator('#direct-url');
+  const directOpen = page.locator('#direct-url-form button');
+  const initialUrl = 'https://sandbox.example.test/build/123?phase=qa&lang=ko#queue';
+  const nextUrl = 'https://cbt.example.test/build/124?next=%2Fadmin#list';
+  const registry = () => page.evaluate(key => localStorage.getItem(key), linkKey);
+  await choose('tool:json');
+  await frame(0).locator('#json-input').fill('다른 칸의 입력');
+  await pane(1).locator('.pane-empty').click();
+  assert.ok(await address.evaluate(el => el === document.activeElement));
+  const initialLayout = await stored();
+  for (const value of ['', 'not a url', 'javascript:void(0)', 'data:text/html,test', '//sandbox.example.test',
+    'https://user:pass@sandbox.example.test/', 'https://']) {
+    await address.fill(value);
+    await address.press('Enter');
+    assert.equal(await address.getAttribute('aria-invalid'), 'true');
+    assert.deepEqual(await stored(), initialLayout);
+  }
+  await address.fill(initialUrl);
+  assert.deepEqual(remote, [], 'no network traffic on paste');
+  assert.equal(await page.locator('#direct-url-error').textContent(), '');
+  await shot('direct-url');
+  const launchDirect = context.waitForEvent('page');
+  await address.press('Enter');
+  const build = await checkPopup(launchDirect, 'sandbox.example.test');
+  assert.equal(build.url(), initialUrl);
+  await checkWindowCard(1);
+  assert.equal(await pane(1).locator('.pane-name').textContent(), 'sandbox.example.test');
+  assert.equal(await address.inputValue(), '');
+  const firstLayout = await stored();
+  assert.deepEqual(firstLayout.tabs[0].slots.slice(0, 2), ['tool:json', { type: 'url', url: initialUrl, openInSplit: false }]);
+  await build.locator('#query').fill('작업 중');
+  await page.bringToFront();
+  await pane(1).locator('.pane-pick').click();
+  assert.equal(await address.inputValue(), initialUrl);
+  await directOpen.click();
+  await page.bringToFront();
+  assert.equal(await build.locator('#query').inputValue(), '작업 중');
+  await pane(1).locator('.pane-pick').click();
+  await address.fill(nextUrl);
+  page.once('dialog', d => d.dismiss());
+  await directOpen.click();
+  assert.deepEqual(await stored(), firstLayout);
+  assert.deepEqual(remote, ['sandbox.example.test']);
+  page.once('dialog', d => d.accept());
+  await directOpen.click();
+  await build.waitForURL(nextUrl);
+  await page.bringToFront();
+  assert.equal(context.pages().length, 2);
+  assert.deepEqual(remote, ['sandbox.example.test', 'cbt.example.test']);
+  assert.equal(await frame(0).locator('#json-input').inputValue(), '다른 칸의 입력');
+  assert.equal((await stored()).tabs[0].slots[1].url, nextUrl);
+  assert.doesNotMatch(JSON.stringify(await stored()), /build\/123/);
+  assert.equal(await registry(), null);
+  assert.equal(await page.locator('#site-list button').count(), 0);
+  await build.close();
+  await page.bringToFront();
+  const restoringBuild = context.waitForEvent('page');
+  await page.reload();
+  const latest = await checkPopup(restoringBuild, 'cbt.example.test');
+  assert.equal(latest.url(), nextUrl);
+  await latest.close();
+  await page.bringToFront();
+  await embed(1);
+  await frame(1).locator('#query').waitFor();
+  await page.reload();
+  await frame(1).locator('#query').waitFor();
+  assert.equal((await stored()).tabs[0].slots[1].openInSplit, true);
+  assert.equal(await registry(), null);
+  await page.evaluate(key => localStorage.removeItem(key), layoutKey);
+  await page.goto(base);
+  remote.length = 0;
+  console.log(engine, 'direct URL validation, popup reuse, replacement, reload and per-pane inline mode OK');
+
   // Exercise real dashboard registration, not just prepared storage.
   for (const [name, url] of [['sandbox 어드민', 'https://sandbox.example.test/board'], ['cbt 어드민', 'https://cbt.example.test/'],
     ['표시 제한', 'https://deny.example.test/'], ['이전 시스템', 'http://legacy.example.test/']]) {
@@ -835,7 +910,11 @@ async function run() {
       { id: 'credentials', name: '인증 정보', url: 'https://name:example@sandbox.example.test/' },
     ]));
     localStorage.setItem(layoutKey, JSON.stringify({ active: -28, tabs: [{
-      name: '검사', count: 200, slots: ['https://outside.example.test/', 'link:missing'], x: 1, y: 999,
+      name: '검사', count: 200, slots: [
+        'https://outside.example.test/', 'link:missing',
+        { type: 'url', url: 'javascript:void(0)', openInSplit: true },
+        { type: 'url', url: 'https://user:pass@sandbox.example.test/', openInSplit: true },
+      ], x: 1, y: 999,
     }] }));
   }, [linkKey, layoutKey]);
   await page.goto(base);
@@ -845,6 +924,7 @@ async function run() {
   assert.equal(await page.locator('#site-list button').count(), 1);
   assert.equal(await grid.locator('iframe').count(), 0);
   assert.equal((await stored()).tabs[0].x, 20);
+  assert.deepEqual((await stored()).tabs[0].slots, [null, null, null, null]);
   assert.deepEqual(await names(), ['검사']);
   await shot('empty');
   await page.evaluate(() => localStorage.clear());
@@ -878,6 +958,50 @@ async function run() {
   assert.deepEqual(await names(), ['sandbox', '리글']);
   assert.equal(await page.inputValue('#source-filter'), 'three');
   console.log(engine, 'phase defaults, matching filters, saved names and deletions OK');
+
+  // A blocked launch must still save this pane, independently of other
+  // panes, cloned tabs and dashboard updates.
+  remote.length = 0;
+  const linksBefore = await registry();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await pane(0).locator('.pane-empty').click();
+  await address.fill(initialUrl);
+  assert.ok(await page.locator('#split-sources').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await shot('direct-mobile');
+  await directOpen.click();
+  assert.equal(await address.isVisible(), false);
+  await checkWindowCard(0);
+  assert.match(await pane(0).locator('.pane-message').textContent(), /팝업/);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await pane(1).locator('.pane-empty').click();
+  await address.fill(initialUrl);
+  await directOpen.click();
+  await page.click('#phase-edit');
+  await page.click('#phase-copy');
+  await nameTab('새 빌드');
+  await pane(0).locator('.pane-pick').click();
+  await address.fill(nextUrl);
+  page.once('dialog', d => d.accept());
+  await directOpen.click();
+  await page.evaluate(key => window.dispatchEvent(new StorageEvent('storage', { key })), linkKey);
+  const directLayout = await stored();
+  assert.deepEqual(directLayout.tabs[1].slots.slice(0, 2).map(s => s.url), [initialUrl, initialUrl]);
+  assert.deepEqual(directLayout.tabs[2].slots.slice(0, 2).map(s => s.url), [nextUrl, initialUrl]);
+  assert.equal(await registry(), linksBefore);
+  await page.locator('.logout-form button').click();
+  await page.fill('#password', password);
+  await page.locator('.access-main button').click();
+  await checkWindowCard(0);
+  assert.equal(await pane(0).locator('.pane-link').getAttribute('href'), nextUrl);
+  assert.equal(await pane(1).locator('.pane-link').getAttribute('href'), initialUrl);
+  assert.deepEqual(await stored(), directLayout);
+  assert.deepEqual(remote, [], 'no iframe fallback for direct URLs');
+  page.once('dialog', d => d.accept());
+  await pane(0).locator('.pane-clear').click();
+  assert.equal((await stored()).tabs[2].slots[0], null);
+  assert.doesNotMatch(JSON.stringify(await stored()), /build\/124/);
+  console.log(engine, 'direct URLs in separate panes and copied phases, narrow UI, login recovery and removal OK');
+
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });
   });

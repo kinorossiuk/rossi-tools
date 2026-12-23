@@ -5,6 +5,10 @@ login, work links and short-link storage. Playwright supplies mock admin pages,
 including one with framing disabled. The suite checks dashboard cards and the top navigation,
 2–4 pane layouts, resizing and swapping, phase tabs and filters, saved settings,
 cross-window changes, slow tool startup, narrow viewports and popup fallback.
+Direct URL checks cover opening a deployment link without registration,
+rejecting invalid input, replacing a URL in a managed popup, preserving a
+neighboring draft and restoring each pane independently across copies,
+reloads and logins.
 New and previously saved external links open a separate window automatically.
 The suite checks window reuse after a browser tab change, blocked popups without an iframe fallback,
 per-link inline opt-in, changing the mode from either view, address

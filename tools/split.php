@@ -61,6 +61,15 @@ declare(strict_types=1);
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>
         </button>
       </div>
+      <form id="direct-url-form" autocomplete="off" novalidate>
+        <label for="direct-url">URL 직접 입력</label>
+        <div class="direct-url-row">
+          <input id="direct-url" type="url" inputmode="url" spellcheck="false" autocapitalize="off" placeholder="https://…" aria-describedby="direct-url-note direct-url-error" required>
+          <button type="submit">열기</button>
+        </div>
+        <p id="direct-url-note">이 칸에 주소가 저장됩니다. 로그인 정보가 담긴 링크는 피하세요.</p>
+        <p id="direct-url-error" role="alert"></p>
+      </form>
       <input id="source-search" type="search" aria-label="사이트와 도구 검색" placeholder="사이트와 도구 검색" autocomplete="off">
       <div class="source-groups">
         <section class="site-group">
