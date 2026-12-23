@@ -70,8 +70,9 @@
       const url = new URL(link.url);
       const key = 'link:' + link.id;
       if (sources.has(key) || url.username || url.password) continue;
-      const canEmbed = url.protocol === 'https:' && url.origin !== location.origin;
-      sources.set(key, { key, name: link.name, host: url.host, url: link.url, filterId: link.filterId, canEmbed });
+      const canEmbed = store.canEmbed(url);
+      sources.set(key, { key, id: link.id, name: link.name, host: url.host, url: link.url,
+        filterId: link.filterId, canEmbed, openInSplit: canEmbed && link.openInSplit });
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.source = key;
@@ -91,10 +92,6 @@
   }
   readLinks();
 
-  const knownWindowLinks = keys => Array.isArray(keys)
-    ? [...new Set(keys.filter(key => sources.get(key)?.canEmbed))]
-    : [];
-
   function makeTab(data) {
     return {
       name: cleanName(data.name),
@@ -113,7 +110,7 @@
       const saved = JSON.parse(savedLayout);
       if (Array.isArray(saved?.tabs) && saved.tabs.length && saved.tabs.every(tab => tab && cleanName(tab.name))) {
         const active = Number.isInteger(saved.active) ? clamp(saved.active, 0, saved.tabs.length - 1) : 0;
-        return { active, tabs: saved.tabs.map(makeTab), windowOnly: knownWindowLinks(saved.windowOnly) };
+        return { active, tabs: saved.tabs.map(makeTab) };
       }
     } catch { /* A new layout also works in memory. */ }
     // Only seed new workspaces. Saved names, filters and deletions take precedence.
@@ -121,7 +118,7 @@
       const matching = Array.from(filter.options).find(option => option.text.toLowerCase() === name);
       return makeTab({ name, filterId: matching?.value });
     });
-    return { active: 0, tabs: initial, windowOnly: [] };
+    return { active: 0, tabs: initial };
   }
   const state = load();
   const current = () => state.tabs[state.active];
@@ -140,7 +137,12 @@
     }
     try {
       const latest = localStorage.getItem(storageKey);
-      const value = JSON.stringify(state);
+      // Keep window-only layouts safe if a previous version reads them.
+      const windowOnly = [...new Set(state.tabs.flatMap(tab => tab.slots).filter(key => {
+        const item = sources.get(key);
+        return item?.canEmbed && !item.openInSplit;
+      }))];
+      const value = JSON.stringify({ ...state, windowOnly });
       if (!overwrite && latest !== savedLayout && latest !== value) {
         status.textContent = '다른 창에서 설정이 변경되어 자동 저장을 멈췄습니다.';
         status.classList.add('error');
@@ -171,18 +173,63 @@
     if (open && focus) search.focus({ preventScroll: true });
   }
 
-  // Position each new window independently. Browsers may choose to open a tab instead.
-  function openWindow(pane) {
-    const item = sources.get(current().slots[Number(pane.dataset.slot)]);
+  // Position new windows after the entire board has been laid out.
+  function windowFeatures(pane) {
     const bounds = pane.querySelector('.pane-body').getBoundingClientRect();
     const edge = Math.max(0, (window.outerWidth - innerWidth) / 2);
     const left = Math.round(screenX + edge + bounds.left);
     const top = Math.round(screenY + Math.max(0, outerHeight - innerHeight - edge) + bounds.top);
     const width = Math.round(bounds.width);
     const height = Math.max(180, Math.round(bounds.height) - 42);
-    window.open(item.url, '_blank', ['popup', 'noopener', 'noreferrer',
-      'left=' + left, 'top=' + top, 'width=' + width, 'height=' + height].join(','));
-    byId('split-status').textContent = '창이 열리지 않으면 팝업 권한을 확인하거나 새 탭 버튼을 사용하세요.';
+    return ['popup', 'left=' + left, 'top=' + top, 'width=' + width, 'height=' + height].join(',');
+  }
+
+  // A window handle never goes into storage. Reuse the same site's window across phase tabs.
+  const siteWindows = new Map();
+  function launchSite(pane, item) {
+    const existing = siteWindows.get(item.key);
+    if (existing?.url === item.url && !existing.popup.closed) {
+      existing.popup.focus();
+      return true;
+    }
+    const popup = window.open('about:blank', '_blank', windowFeatures(pane));
+    if (!popup) return false;
+    try {
+      // Passing noopener to open() would also return null on success. Detach
+      // the blank window before it ever navigates to an external address.
+      popup.opener = null;
+      if (popup.opener !== null) throw new Error('Cannot isolate site window');
+      const link = popup.document.createElement('a');
+      link.href = item.url;
+      link.rel = 'noopener noreferrer';
+      link.click();
+      siteWindows.set(item.key, { url: item.url, popup });
+      return true;
+    } catch {
+      popup.close();
+      return false;
+    }
+  }
+
+  function openWindow(pane, automatic = false) {
+    const item = loaded.get(pane);
+    if (!item) return;
+    const card = pane.querySelector('.window-card');
+    if (!card) {
+      window.open(item.url, '_blank', windowFeatures(pane) + ',noopener,noreferrer');
+      byId('split-status').textContent = '창이 열리지 않으면 팝업 권한을 확인하거나 새 탭 버튼을 사용하세요.';
+      return;
+    }
+    // Never recursively launch a saved link to this workspace.
+    const manualOnly = automatic && new URL(item.url).origin === location.origin;
+    let opened = false;
+    try { opened = !manualOnly && launchSite(pane, item); } catch { /* Browser policy may block popups. */ }
+    card.dataset.state = opened ? 'opened' : 'waiting';
+    card.querySelector('.pane-message').textContent = opened
+      ? '이 사이트는 별도 창에서 열립니다.'
+      : manualOnly ? '이 주소는 직접 열어 주세요.' : '자동으로 창을 열지 못했습니다. 팝업 권한을 확인하거나 직접 열어 주세요.';
+    card.querySelector('.window-launch').textContent = opened ? '열린 창 보기' : '창 열기';
+    card.querySelector('a').hidden = opened;
   }
 
   function showMessage(body, text) {
@@ -198,9 +245,6 @@
     if (!template) return showMessage(body, '새 창이나 새 탭에서 열어 주세요.');
     const card = template.content.firstElementChild.cloneNode(true);
     card.querySelector('strong').textContent = item.host;
-    card.querySelector('.pane-message').textContent = item.canEmbed
-      ? '이 링크는 별도 창이나 탭에서 열립니다.'
-      : '이 주소는 새 창이나 새 탭에서 열어 주세요.';
     card.querySelector('a').href = item.url;
     card.querySelector('.window-embed').hidden = !item.canEmbed;
     body.replaceChildren(card);
@@ -210,16 +254,15 @@
   const loaded = new WeakMap();
   function setContent(pane, item) {
     const previous = loaded.get(pane);
-    const mode = pane.querySelector('.pane-mode');
-    const separate = !!item?.canEmbed && state.windowOnly.includes(item.key);
-    const wasSeparate = mode?.getAttribute('aria-pressed') === 'true';
-    if (previous === item && separate === wasSeparate) return;
+    if (previous === item) return;
     loaded.set(pane, item);
     const body = pane.querySelector('.pane-body');
+    const inline = item?.tool || item?.openInSplit;
+    const mode = pane.querySelector('.pane-mode');
     if (mode) {
       mode.hidden = !item?.canEmbed;
-      mode.setAttribute('aria-pressed', String(separate));
-      mode.title = separate ? '창 전용 해제 후 분할 안에서 열기' : '연결이 거부되면 이 링크를 항상 별도 창으로 열기';
+      mode.setAttribute('aria-pressed', String(!inline));
+      mode.title = inline ? '이 사이트를 별도 창에서 자동으로 열기' : '창 전용을 끄고 분할 안에서 자동으로 열기';
     }
     const pick = pane.querySelector('.pane-pick');
     pick.draggable = !!item;
@@ -240,13 +283,14 @@
       return;
     }
     pane.querySelector('.pane-link').href = item.url;
-    if (!item.tool && (!item.canEmbed || separate)) {
+    if (!inline) {
+      if (previous?.key === item.key && previous.url === item.url && body.querySelector('.window-card')) return;
       showWindowCard(body, item);
       return;
     }
-    if (previous?.url === item.url && !wasSeparate) {
-      const frame = body.querySelector('iframe');
-      if (frame) frame.title = item.name;
+    const existing = body.querySelector('iframe');
+    if (existing && previous?.key === item.key && previous.url === item.url) {
+      existing.title = item.name;
       return;
     }
     const frame = document.createElement('iframe');
@@ -275,20 +319,29 @@
     body.replaceChildren(frame);
   }
 
-  function toggleWindowMode(pane) {
+  function changeLinkMode(pane, openInSplit) {
     const item = loaded.get(pane);
     if (!item?.canEmbed) return;
-    const separate = !state.windowOnly.includes(item.key);
-    if (separate) state.windowOnly.push(item.key);
-    else state.windowOnly = state.windowOnly.filter(key => key !== item.key);
-    // Keep other links, tools and their drafts mounted. Only this link changes mode.
-    for (const other of boards.querySelectorAll('.split-pane')) {
-      if (loaded.get(other)?.key === item.key) setContent(other, item);
+    const registry = store.readState();
+    const link = registry.links.find(entry => entry.id === item.id && entry.url === item.url);
+    if (!link) {
+      refreshLinks();
+      byId('split-status').textContent = '링크 정보를 다시 확인해 주세요. 열기 방식을 변경하지 않았습니다.';
+      return;
     }
-    save();
-    describeLayout();
-    if (separate) openWindow(pane);
-    else pane.querySelector('.pane-mode').focus();
+    link.openInSplit = openInSplit;
+    try {
+      if (!store.writeState(registry)) {
+        refreshLinks();
+        byId('split-status').textContent = '다른 창에서 링크가 변경됐습니다. 다시 선택해 주세요.';
+        return;
+      }
+    } catch {
+      byId('split-status').textContent = '열기 방식을 저장할 수 없습니다. 브라우저 저장 공간을 확인하세요.';
+      return;
+    }
+    refreshLinks();
+    pane.querySelector(openInSplit ? '.pane-mode' : '.window-launch')?.focus();
   }
 
   function setRatio(axis, value) {
@@ -362,17 +415,17 @@
   }
 
   function describeLayout() {
-    const showsSite = visible().some(key => sources.get(key)?.canEmbed && !state.windowOnly.includes(key));
+    const showsSite = visible().some(key => sources.get(key)?.openInSplit);
     if (mobile.matches) {
       byId('split-status').textContent = showsSite ? '연결 거부 시 창 전용을 누르세요.' : '번호를 눌러 화면으로 이동하세요.';
     } else {
       byId('split-status').textContent = showsSite
-        ? '연결이 거부되면 창 전용을 누르세요. 이 링크의 열기 방식을 기억합니다.'
+        ? '창 전용을 누르면 별도 창에서 열립니다. 링크별 열기 방식은 이 브라우저에 저장됩니다.'
         : '경계선을 끌어 크기를 조절하고, 화면 제목을 끌어 위치를 바꿀 수 있습니다.';
     }
   }
 
-  function layout() {
+  function layout(activateWindows = false) {
     const tab = current();
     board.dataset.count = tab.count;
     board.classList.toggle('stacked', tab.stacked);
@@ -398,6 +451,9 @@
     selectSlot(Math.min(selected, tab.count - 1));
     describeLayout();
     save();
+    for (const card of board.querySelectorAll('.split-pane:not([hidden]) .window-card')) {
+      if (!card.dataset.state || activateWindows) openWindow(card.closest('.split-pane'), true);
+    }
   }
 
   function assign(index, key) {
@@ -469,7 +525,7 @@
     filterList();
     selected = Math.max(0, visible().indexOf(null));
     renderTabs();
-    layout();
+    layout(true);
   }
 
   function editPhase(mode) {
@@ -584,7 +640,7 @@
       selectSlot(index);
       toggleSources(true);
     } else if (event.target.closest('.pane-mode, .window-embed')) {
-      toggleWindowMode(pane);
+      changeLinkMode(pane, !loaded.get(pane)?.openInSplit);
     } else if (event.target.closest('.pane-window, .window-launch')) {
       openWindow(pane);
     } else if (event.target.closest('.pane-clear')) {
@@ -644,7 +700,9 @@
       save();
       return;
     }
-    state.windowOnly = knownWindowLinks(state.windowOnly);
+    for (const [key, entry] of siteWindows) {
+      if (sources.get(key)?.url !== entry.url) siteWindows.delete(key);
+    }
     for (const tab of state.tabs) {
       if (!Array.from(filter.options).some(option => option.value === tab.filterId)) tab.filterId = '';
       tab.slots = tab.slots.map(key => sources.has(key) ? key : null);
@@ -652,7 +710,11 @@
       if (!grid) continue;
       for (const pane of grid.querySelectorAll('.split-pane')) {
         const old = loaded.get(pane);
-        if (old && !old.tool) setContent(pane, sources.get(old.key) || null);
+        if (!old || old.tool) continue;
+        // Unmount revoked or replaced sites even in hidden tabs. layout() opens visible frames.
+        const next = sources.get(old.key);
+        if (!next?.openInSplit) setContent(pane, next || null);
+        else if (old.url !== next.url) setContent(pane, null);
       }
     }
     if (zoom !== null && !current().slots[zoom]) zoom = null;

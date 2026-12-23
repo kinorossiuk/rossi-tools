@@ -85,8 +85,7 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
     .work-link-favorite { min-width:1.65rem; font-size:1.15rem; line-height:1; }
     .work-link-favorite[aria-pressed="true"],.work-link-favorite:hover,.work-link-edit:hover { color:var(--acid); }
     .work-link-edit { font-size:.72rem; }
-    .work-link-open-row { margin-top:auto; display:flex; flex-wrap:wrap; gap:.5rem; }
-    .work-link-open { flex:1; display:flex; align-items:center; justify-content:space-between; gap:.4rem; border:0; background:var(--acid); color:#10120f; padding:.7rem .8rem; white-space:nowrap; text-decoration:none; font-size:.76rem; font-weight:800; }
+    .work-link-open { margin-top:auto; display:flex; align-items:center; justify-content:space-between; gap:.4rem; border:0; background:var(--acid); color:#10120f; padding:.7rem .8rem; white-space:nowrap; text-decoration:none; font-size:.76rem; font-weight:800; }
     .work-link-empty { grid-column:1/-1; padding:1.4rem; border:1px dashed var(--line); color:var(--muted); font-size:.82rem; line-height:1.6; }
     .link-dialog { width:min(92vw,520px); border:1px solid var(--line); background:var(--surface); color:var(--text); padding:0; }
     .link-dialog::backdrop { background:rgba(0,0,0,.72); }
@@ -97,6 +96,9 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
     .link-field { display:block; margin-bottom:1rem; color:var(--muted); font-size:.78rem; }
     .link-field input,.link-field select { width:100%; margin-top:.5rem; border:1px solid var(--line); background:#0c0e0c; color:var(--text); padding:.8rem .9rem; outline:none; }
     .link-field input:focus,.link-field select:focus { border-color:var(--acid); }
+    .link-split-choice { display:flex; align-items:center; gap:.5rem; cursor:pointer; font-size:.8rem; }
+    .link-split-choice input { margin:0; width:1rem; height:1rem; accent-color:var(--acid); }
+    .link-split-help { margin:.45rem 0 0 1.5rem; font-size:.74rem; color:var(--muted); line-height:1.5; }
     .link-form-error { min-height:1.25rem; margin:.15rem 0 .65rem; color:var(--danger); font-size:.76rem; }
     .link-form-actions { display:flex; align-items:center; justify-content:flex-end; gap:.6rem; }
     .link-delete { margin-right:auto; border:0; background:transparent; color:var(--danger); padding:.7rem 0; cursor:pointer; }
@@ -221,6 +223,11 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
           <label class="link-field" for="work-link-filter">필터
             <select id="work-link-filter"><option value="">필터 없음</option></select>
           </label>
+          <label class="link-split-choice">
+            <input id="work-link-inline" type="checkbox" aria-describedby="work-link-inline-help">
+            별도 창 대신 분할 칸 안에서 열기
+          </label>
+          <p class="link-split-help" id="work-link-inline-help">분할 화면에 배치하면 기본적으로 별도 창이 자동으로 열립니다. 분할 표시가 허용된 외부 HTTPS 사이트만 체크하세요.</p>
           <p class="link-form-error" id="work-link-error" role="alert"></p>
           <div class="link-form-actions">
             <button class="link-delete" id="delete-work-link" type="button" hidden>삭제</button>

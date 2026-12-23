@@ -1,6 +1,7 @@
 (() => {
   'use strict';
-  const { storageKey, maxLinks, maxFilters, normaliseUrl, cleanName, readState } = window.RossiWorkLinks;
+  const store = window.RossiWorkLinks;
+  const { storageKey, maxLinks, maxFilters, normaliseUrl, canEmbed, cleanName, readState } = store;
   const grid = document.querySelector('#work-link-grid');
   const filtersRoot = document.querySelector('#work-link-filters');
   const dialog = document.querySelector('#work-link-dialog');
@@ -8,6 +9,7 @@
   const idInput = document.querySelector('#work-link-id');
   const nameInput = document.querySelector('#work-link-name');
   const urlInput = document.querySelector('#work-link-url');
+  const inlineInput = document.querySelector('#work-link-inline');
   const filterInput = document.querySelector('#work-link-filter');
   const error = document.querySelector('#work-link-error');
   const deleteButton = document.querySelector('#delete-work-link');
@@ -28,8 +30,9 @@
       return false;
     }
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ version: 2, filters: state.filters, links: state.links }));
-      return true;
+      if (store.writeState(state)) return true;
+      error.textContent = '다른 창에서 링크가 변경됐습니다. 창을 닫고 다시 수정하세요.';
+      return false;
     } catch {
       error.textContent = '브라우저 저장소를 사용할 수 없습니다.';
       return false;
@@ -52,10 +55,10 @@
   const render = () => {
     renderFilters(); grid.replaceChildren();
     const visibleLinks = linksForSelection().map((link, index) => ({ link, index })).sort((left, right) => Number(right.link.favorite) - Number(left.link.favorite) || left.index - right.index).map(({ link }) => link);
+    addFilterButton.disabled = !!state.unavailable;
+    document.querySelector('#add-work-link').disabled = !!state.unavailable;
     if (state.unavailable) {
       summary.textContent = '저장된 링크를 읽을 수 없습니다. 브라우저 저장 공간을 확인하고 새로고침하세요.';
-      addFilterButton.disabled = true;
-      document.querySelector('#add-work-link').disabled = true;
       return;
     }
     const filter = selectedFilter(); summary.textContent = `${state.links.length} / ${maxLinks}개 · ${filter ? `${filter.name} 필터` : '전체'} · 현재 브라우저에 저장`;
@@ -67,19 +70,42 @@
       const favorite = document.createElement('button'); favorite.className = 'work-link-favorite'; favorite.type = 'button'; favorite.dataset.favoriteLinkId = link.id; favorite.textContent = link.favorite ? '★' : '☆'; favorite.setAttribute('aria-pressed', String(link.favorite)); favorite.setAttribute('aria-label', `${link.name} ${link.favorite ? '상단 고정 해제' : '상단에 고정'}`); favorite.title = link.favorite ? '상단 고정 해제' : '상단에 고정';
       const edit = document.createElement('button'); edit.className = 'work-link-edit'; edit.type = 'button'; edit.dataset.editLinkId = link.id; edit.textContent = '설정'; edit.setAttribute('aria-label', `${link.name} 링크 설정`); copy.append(name, host); actions.append(favorite, edit); top.append(copy, actions);
       const open = document.createElement('a'); open.className = 'work-link-open'; open.href = url.href; open.target = '_blank'; open.rel = 'noopener noreferrer'; const openText = document.createElement('span'); openText.textContent = '새 탭에서 열기'; const arrow = document.createElement('span'); arrow.setAttribute('aria-hidden', 'true'); arrow.textContent = '↗'; open.append(openText, arrow);
-      const split = document.createElement('a');
-      split.className = 'split-link';
-      split.href = '/tools/split/#' + new URLSearchParams({ link: link.id });
-      split.textContent = '분할 열기';
-      split.setAttribute('aria-label', link.name + ' 분할 열기');
-      const row = document.createElement('div');
-      row.className = 'work-link-open-row';
-      row.append(open, split);
-      card.append(top, row);
+      card.append(top, open);
       grid.append(card);
     });
   };
-  const openDialog = (link = null) => { form.reset(); error.textContent = ''; idInput.value = link?.id ?? ''; nameInput.value = link?.name ?? ''; urlInput.value = link?.url ?? ''; populateFilterOptions(link?.filterId ?? (selectedFilterId === 'all' ? '' : selectedFilterId)); deleteButton.hidden = !link; dialog.querySelector('#work-link-dialog-title').textContent = link ? '업무 도구 수정' : '업무 도구 등록'; dialog.showModal(); nameInput.focus(); };
+  // Never carry an opt-in over to a new destination.
+  const updateInlineChoice = (checked = false) => {
+    if (!inlineInput) return;
+    inlineInput.disabled = !canEmbed(normaliseUrl(urlInput.value));
+    inlineInput.checked = !inlineInput.disabled && checked;
+  };
+  urlInput.addEventListener('input', () => updateInlineChoice());
+  const openDialog = (link = null) => {
+    form.reset();
+    error.textContent = '';
+    idInput.value = link?.id ?? '';
+    nameInput.value = link?.name ?? '';
+    urlInput.value = link?.url ?? '';
+    updateInlineChoice(link?.openInSplit);
+    populateFilterOptions(link?.filterId ?? (selectedFilterId === 'all' ? '' : selectedFilterId));
+    deleteButton.hidden = !link;
+    dialog.querySelector('#work-link-dialog-title').textContent = link ? '업무 도구 수정' : '업무 도구 등록';
+    dialog.showModal();
+    nameInput.focus();
+  };
+
+  const refresh = () => {
+    if (dialog.open) return;
+    state = readState();
+    if (!selectedFilter()) selectedFilterId = 'all';
+    render();
+  };
+  window.addEventListener('storage', event => {
+    if ([storageKey, store.legacyStorageKey, null].includes(event.key)) refresh();
+  });
+  window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
+  dialog.addEventListener('close', refresh);
   document.querySelector('#add-work-link')?.addEventListener('click', () => openDialog());
   document.querySelectorAll('[data-dialog-close]').forEach((button) => button.addEventListener('click', () => dialog.close()));
   dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
@@ -89,7 +115,29 @@
   movePreviousButton.addEventListener('click', () => moveSelectedFilter(-1));
   moveNextButton.addEventListener('click', () => moveSelectedFilter(1));
   editFilterButton.addEventListener('click', () => { const filter = selectedFilter(); if (!filter) return; const value = window.prompt('필터 이름을 수정하세요. 빈 값으로 저장하면 필터를 삭제합니다.', filter.name); if (value === null) return; const name = cleanName(value, 30); if (!name) { if (!window.confirm(`“${filter.name}” 필터를 삭제할까요? 링크는 삭제되지 않고 전체 목록에 남습니다.`)) return; state.links.forEach((link) => { if (link.filterId === filter.id) link.filterId = ''; }); state.filters = state.filters.filter((item) => item.id !== filter.id); selectedFilterId = 'all'; writeState(); render(); return; } if (state.filters.some((item) => item.id !== filter.id && item.name.toLocaleLowerCase('ko-KR') === name.toLocaleLowerCase('ko-KR'))) { window.alert('같은 이름의 필터가 이미 있습니다.'); return; } filter.name = name; if (writeState()) render(); });
-  form.addEventListener('submit', (event) => { event.preventDefault(); const name = cleanName(nameInput.value, 50); const url = normaliseUrl(urlInput.value); if (!name) { error.textContent = '도구 이름을 입력해 주세요.'; nameInput.focus(); return; } if (!url) { error.textContent = 'http:// 또는 https://로 시작하는 올바른 주소를 입력해 주세요.'; urlInput.focus(); return; } if (!idInput.value && state.links.length >= maxLinks) { error.textContent = `업무 도구는 최대 ${maxLinks}개까지 등록할 수 있습니다.`; return; } const filterId = state.filters.some((filter) => filter.id === filterInput.value) ? filterInput.value : ''; const savedLink = { id: idInput.value || createId(), name, url: url.href, favorite: false, filterId }; const index = state.links.findIndex((link) => link.id === savedLink.id); if (index >= 0) state.links[index] = { ...savedLink, favorite: state.links[index].favorite }; else state.links.push(savedLink); if (!writeState()) return; render(); dialog.close(); });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const name = cleanName(nameInput.value, 50);
+    const url = normaliseUrl(urlInput.value);
+    if (!name) { error.textContent = '도구 이름을 입력해 주세요.'; nameInput.focus(); return; }
+    if (!url) { error.textContent = 'http:// 또는 https://로 시작하는 올바른 주소를 입력해 주세요.'; urlInput.focus(); return; }
+    if (!idInput.value && state.links.length >= maxLinks) { error.textContent = `업무 도구는 최대 ${maxLinks}개까지 등록할 수 있습니다.`; return; }
+    const filterId = state.filters.some((filter) => filter.id === filterInput.value) ? filterInput.value : '';
+    const savedLink = {
+      id: idInput.value || createId(), name, url: url.href, favorite: false, filterId,
+      openInSplit: inlineInput?.checked === true && canEmbed(url),
+    };
+    const previous = state.links;
+    state.links = idInput.value
+      ? previous.map(link => link.id === savedLink.id ? { ...savedLink, favorite: link.favorite } : link)
+      : [...previous, savedLink];
+    if (!writeState()) {
+      state.links = previous;
+      return;
+    }
+    render();
+    dialog.close();
+  });
   deleteButton.addEventListener('click', () => { const link = state.links.find((item) => item.id === idInput.value); if (!link || !window.confirm(`“${link.name}” 링크를 삭제할까요?`)) return; state.links = state.links.filter((item) => item.id !== link.id); if (!writeState()) return; render(); dialog.close(); });
   render();
 })();

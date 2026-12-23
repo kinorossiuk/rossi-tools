@@ -89,9 +89,27 @@ async function run() {
   const grid = page.locator('.split-board:visible');
   const pane = i => grid.locator('[data-slot="' + i + '"]');
   const frame = i => pane(i).frameLocator('iframe');
+  const checkWindowCard = async i => {
+    await pane(i).locator('.window-card').waitFor();
+    assert.equal(await pane(i).locator('iframe').count(), 0);
+    assert.equal(await pane(i).locator('.window-launch').isVisible(), true);
+  };
+  const embed = async i => {
+    await checkWindowCard(i);
+    await pane(i).locator('.window-embed').click();
+  };
+  async function checkPopup(opened, hostname) {
+    const popup = await opened;
+    await popup.locator('#query').waitFor();
+    assert.equal(new URL(popup.url()).hostname, hostname);
+    assert.equal(await popup.evaluate(() => window.opener === null && !document.referrer), true);
+    await page.bringToFront();
+    return popup;
+  }
   const choose = key => page.locator('[data-source="' + key + '"]').click();
   const count = n => page.locator('button[data-count="' + n + '"]').click();
   const stored = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), layoutKey);
+  const modes = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)).links.map(link => link.openInSplit), linkKey);
   const phase = name => page.getByRole('tab', { name, exact: true });
   const nameTab = async name => {
     await page.fill('#phase-name', name);
@@ -125,13 +143,92 @@ async function run() {
     await page.click('#add-work-link');
     await page.fill('#work-link-name', name);
     await page.fill('#work-link-url', url);
+    assert.equal(await page.isChecked('#work-link-inline'), false);
+    assert.equal(await page.isEnabled('#work-link-inline'), url.startsWith('https:'));
     await page.click('.link-save');
   }
+  assert.deepEqual(await modes(), [false, false, false, false]);
   const admin = page.locator('.work-link-card').filter({ hasText: 'sandbox 어드민' });
   assert.equal(await admin.locator('.work-link-open').getAttribute('href'), 'https://sandbox.example.test/board');
+  assert.equal(await page.locator('#work-links .split-link, #work-links [href*="/tools/split/"]').count(), 0);
+  assert.equal(await page.locator('#work-links .work-link-open[target="_blank"]').count(), 4);
+  assert.equal(await page.locator('.topbar .split-link').count(), 1);
   await shot('dashboard');
-  await admin.locator('.split-link').click();
+  await page.locator('.topbar .split-link').click();
+  await page.locator('#site-list button').first().waitFor();
+  assert.deepEqual(remote, []);
+  const automatic = context.waitForEvent('page');
+  await page.locator('#site-list button').filter({ hasText: 'sandbox 어드민' }).click();
+  const firstPopup = await checkPopup(automatic, 'sandbox.example.test');
+  await checkWindowCard(0);
+  assert.equal(await pane(0).locator('.window-card a').isVisible(), false);
+  assert.equal(await pane(0).locator('.window-launch').textContent(), '열린 창 보기');
+  await pane(0).locator('.window-launch').click();
+  await page.bringToFront();
+  await phase('cbt').click();
+  await phase('sandbox').click();
+  await page.bringToFront();
+  assert.equal(context.pages().length, 2);
+  assert.deepEqual(remote, ['sandbox.example.test']);
+  await firstPopup.close();
+  await page.bringToFront();
+  const otherWindow = context.waitForEvent('page');
+  await page.locator('#site-list button').filter({ hasText: 'cbt 어드민' }).click();
+  const cbtPopup = await checkPopup(otherWindow, 'cbt.example.test');
+  await checkWindowCard(1);
+  await cbtPopup.close();
+  await page.bringToFront();
+  assert.deepEqual(remote, ['sandbox.example.test', 'cbt.example.test']);
+  // After a reload only the explicitly enabled link may be an iframe.
+  await pane(1).locator('.pane-mode').click();
+  await frame(1).locator('#query').waitFor();
+  assert.deepEqual(await modes(), [false, true, false, false]);
+  remote.length = 0;
+  const reopened = context.waitForEvent('page');
+  await page.reload();
+  const restoredPopup = await checkPopup(reopened, 'sandbox.example.test');
+  await checkWindowCard(0);
+  await frame(1).locator('#query').waitFor();
+  assert.deepEqual([...remote].sort(), ['cbt.example.test', 'sandbox.example.test']);
+  await restoredPopup.close();
+  const switched = context.waitForEvent('page');
+  await pane(1).locator('.pane-mode').click();
+  const switchedPopup = await checkPopup(switched, 'cbt.example.test');
+  await switchedPopup.close();
+  await page.bringToFront();
+  assert.deepEqual(await modes(), [false, false, false, false]);
+  page.once('dialog', d => d.accept());
+  await pane(1).locator('.pane-clear').click();
+  assert.equal(context.pages().length, 1);
+  remote.length = 0;
+  console.log(engine, 'automatic windows, phase reuse, mixed inline/window restore and switching back OK');
+
+  // Simulate a browser that blocks automatic popups but permits a manual retry.
+  await page.addInitScript(() => {
+    const original = window.open.bind(window);
+    window.attempts = 0;
+    window.open = (...args) => {
+      window.attempts++;
+      return window.allowPopup ? original(...args) : null;
+    };
+  });
+  // A saved layout from before the default changed can include an empty exception list.
+  const original = await stored();
+  await page.evaluate(([key, snapshot]) => {
+    localStorage.setItem(key, JSON.stringify({active: snapshot.active, tabs: snapshot.tabs, windowOnly: []}));
+  }, [layoutKey, original]);
+  await page.reload();
+  await checkWindowCard(0);
+  assert.equal(await page.evaluate(() => window.attempts), 1);
+  assert.match(await pane(0).locator('.pane-message').textContent(), /팝업/);
+  assert.equal(await pane(0).locator('.window-card a').isVisible(), true);
+  assert.deepEqual((await stored()).tabs, original.tabs);
+  assert.deepEqual(remote, []);
+  await shot('default-window');
+  console.log(engine, 'legacy layout attempts one window, blocked popup never falls back to iframe OK');
+  await embed(0);
   await frame(0).locator('#login').press('Enter');
+  assert.deepEqual(await modes(), [true, false, false, false]);
   assert.equal(await frame(0).locator('#login').textContent(), '로그인됨');
   await frame(0).locator('#query').fill('유지할 검색 조건');
   await choose('tool:json');
@@ -146,7 +243,7 @@ async function run() {
   assert.deepEqual((await stored()).tabs.map(tab => tab.count), [2, 2, 2]);
   assert.equal(await phase('sandbox').getAttribute('aria-selected'), 'true');
   await shot('two');
-  console.log(engine, 'dashboard shortcut and independent external and JSON interactions OK');
+  console.log(engine, 'dashboard cards open only in a new tab, split sidebar and JSON interactions OK');
 
   const checkDraft = async () => {
     assert.equal(await frame(0).locator('#login').textContent(), '로그인됨');
@@ -207,6 +304,9 @@ async function run() {
   await page.fill('#source-search', 'cbt.example');
   assert.equal(await page.locator('#site-list button:visible').count(), 1);
   await page.locator('#site-list button:visible').click();
+  await checkWindowCard(0);
+  assert.deepEqual(remote, ['sandbox.example.test']);
+  await embed(0);
   await frame(0).locator('#query').fill('cbt 환경');
   await page.fill('#source-search', '');
   await choose('tool:json');
@@ -224,6 +324,7 @@ async function run() {
   await page.click('#phase-copy');
   await nameTab('cbt 임시');
   await frame(0).locator('#query').waitFor();
+  assert.deepEqual(remote, ['sandbox.example.test', 'cbt.example.test', 'cbt.example.test']);
   assert.equal(await frame(1).locator('#json-input').inputValue(), '');
   const copy = await stored();
   assert.equal(copy.tabs[3].x, 55);
@@ -279,16 +380,18 @@ async function run() {
   await page.locator('[data-source="tool:qr"]').dragTo(pane(1).locator('.pane-empty'));
   await frame(1).locator('#qr-data').waitFor();
   await page.locator('#site-list button').filter({ hasText: '표시 제한' }).click();
+  await checkWindowCard(0);
+  assert.equal(remote.includes('deny.example.test'), false);
+  await embed(0);
   await page.waitForFunction(() => !!document.querySelector('.split-board:not([hidden]) iframe[src^="https://deny."]'));
   assert.equal((await pane(0).locator('iframe').getAttribute('sandbox')).includes('allow-top-navigation'), false);
   assert.equal(await pane(0).locator('iframe').getAttribute('referrerpolicy'), 'no-referrer');
   async function openOther(button, hostname) {
+    await page.evaluate(() => { window.allowPopup = true; });
     const opened = context.waitForEvent('page');
     await button.click();
-    const popup = await opened;
-    await popup.locator('#query').waitFor();
-    assert.equal(new URL(popup.url()).hostname, hostname);
-    assert.equal(await popup.evaluate(() => window.opener === null && !document.referrer), true);
+    const popup = await checkPopup(opened, hostname);
+    await page.evaluate(() => { window.allowPopup = false; });
     await popup.close();
     await page.bringToFront();
   }
@@ -300,7 +403,7 @@ async function run() {
   await count(3);
   await page.locator('#site-list button').filter({ hasText: '이전 시스템' }).click();
   assert.equal(await pane(2).locator('iframe').count(), 0);
-  assert.match(await pane(2).locator('.pane-message').textContent(), /새 창/);
+  assert.match(await pane(2).locator('.pane-message').textContent(), /팝업/);
   assert.equal(remote.includes('legacy.example.test'), false);
   await openOther(pane(2).locator('.pane-window'), 'legacy.example.test');
   page.once('dialog', d => d.dismiss());
@@ -315,14 +418,19 @@ async function run() {
   await frame(1).locator('#json-input').fill('저장하지 않을 입력');
   assert.equal(await pane(1).locator('.pane-mode').isVisible(), false);
   assert.equal(await pane(2).locator('.pane-mode').isVisible(), false);
-  await openOther(pane(0).locator('.pane-mode'), 'deny.example.test');
-  assert.equal(await pane(0).locator('iframe').count(), 0);
+  const beforeClose = remote.length;
+  await pane(0).locator('.pane-mode').click();
+  await checkWindowCard(0);
+  assert.equal(context.pages().length, 1);
+  assert.equal(remote.length, beforeClose);
+  assert.equal(await pane(0).locator('.pane-mode').isEnabled(), true);
   assert.equal(await pane(0).locator('.pane-mode').getAttribute('aria-pressed'), 'true');
   assert.equal(await frame(1).locator('#json-input').inputValue(), '저장하지 않을 입력');
-  await openOther(pane(0).locator('.window-launch'), 'deny.example.test');
   await openOther(pane(0).locator('.window-card a'), 'deny.example.test');
+  await openOther(pane(0).locator('.window-launch'), 'deny.example.test');
   const saved = await stored();
   assert.deepEqual(saved.windowOnly, [saved.tabs[saved.active].slots[0]]);
+  assert.deepEqual(await modes(), [true, true, false, false]);
   assert.doesNotMatch(JSON.stringify(saved), /https?:|example\.test|저장하지 않을 입력|ROSSITOOLSSESSID/);
   await shot('window');
   for (const width of [850, 390, 320]) {
@@ -335,7 +443,7 @@ async function run() {
     if (width === 390) await shot('window-mobile');
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  console.log(engine, 'remember window-only link, isolated popup, tab, neighboring tool and narrow screens OK');
+  console.log(engine, 'return to window-only, blocked popup retry, separate tab and narrow screens OK');
 
   // Both logout and session expiry should lead back to the saved workspace.
   remote.length = 0;
@@ -368,16 +476,18 @@ async function run() {
     assert.equal(await visiblePanes(), 3);
     assert.equal(await frame(1).locator('#json-input').inputValue(), '');
     assert.deepEqual(await stored(), saved);
-    assert.deepEqual(remote, [], 'do not embed window-only sites or reopen popups after ' + action);
+    assert.equal(await page.evaluate(() => window.attempts), 2);
+    assert.deepEqual(remote, [], 'never embed window-only sites if popups are blocked after ' + action);
   }
   await phase('sandbox').click();
   await frame(0).locator('#query').waitFor();
   assert.equal(await visiblePanes(), 4);
   assert.deepEqual(remote, ['sandbox.example.test']);
   await phase('창 열기').click();
-  await pane(0).locator('.window-embed').click();
+  await embed(0);
   await pane(0).locator('iframe').waitFor({ state: 'attached' });
   assert.deepEqual((await stored()).windowOnly, []);
+  assert.deepEqual(await modes(), [true, true, true, false]);
   assert.equal(await pane(0).locator('.pane-mode').getAttribute('aria-pressed'), 'false');
   console.log(engine, 'logout, PHP idle timeout and cookie loss restore saved tabs and link modes after login OK');
 
@@ -482,9 +592,44 @@ async function run() {
   await page.selectOption('#source-filter', 'dev');
   assert.equal(await page.locator('#site-list button:visible').count(), 1);
   await phase('cbt').click();
+  await frame(0).locator('#query').waitFor();
   await page.selectOption('#source-filter', 'qa');
   await phase('sandbox').click();
   assert.equal(await page.inputValue('#source-filter'), 'dev');
+  await dashboard.reload();
+  const editAdmin = dashboard.locator('.work-link-card').filter({ hasText: 'sandbox.example.test' }).locator('.work-link-edit');
+  await editAdmin.click();
+  assert.equal(await dashboard.isChecked('#work-link-inline'), true);
+  await dashboard.fill('#work-link-url', 'https://sandbox.example.test/changed');
+  assert.equal(await dashboard.isChecked('#work-link-inline'), false);
+  await dashboard.click('.link-save');
+  await checkWindowCard(0);
+  assert.equal(await pane(0).locator('.window-card a').getAttribute('href'), 'https://sandbox.example.test/changed');
+  assert.deepEqual(remote.slice(visits), ['cbt.example.test']);
+  await page.reload();
+  await checkWindowCard(0);
+  assert.deepEqual(remote.slice(visits), ['cbt.example.test']);
+  await editAdmin.click();
+  await dashboard.check('#work-link-inline');
+  await dashboard.click('.link-save');
+  await frame(0).locator('#query').waitFor();
+  assert.deepEqual(remote.slice(visits), ['cbt.example.test', 'sandbox.example.test']);
+  await editAdmin.click();
+  await pane(0).locator('.pane-mode').click();
+  await checkWindowCard(0);
+  await dashboard.click('.link-save');
+  assert.match(await dashboard.textContent('#work-link-error'), /다른 창/);
+  await dashboard.click('.link-cancel');
+  assert.equal((await modes())[0], false);
+  await embed(0);
+  await frame(0).locator('#query').waitFor();
+  await editAdmin.click();
+  assert.equal(await dashboard.isChecked('#work-link-inline'), true);
+  await dashboard.uncheck('#work-link-inline');
+  await dashboard.click('.link-save');
+  await checkWindowCard(0);
+  assert.equal((await modes())[0], false);
+  console.log(engine, 'dashboard and workspace sync explicit per-site choices, reject stale edits and reset on URL change OK');
   await dashboard.evaluate(key => {
     const data = JSON.parse(localStorage.getItem(key));
     data.links.shift();

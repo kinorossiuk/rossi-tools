@@ -127,7 +127,7 @@ declare(strict_types=1);
         <small class="pane-host"></small>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
-      <button type="button" class="pane-mode" hidden aria-pressed="false" title="연결이 거부되면 이 링크를 항상 별도 창으로 열기">창 전용</button>
+      <button type="button" class="pane-mode" hidden aria-pressed="false">창 전용</button>
       <button type="button" class="pane-window" title="이 칸 위치에 별도 창으로 열기">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18"/></svg>
         새 창
@@ -152,10 +152,10 @@ declare(strict_types=1);
       <strong></strong>
       <p class="pane-message"></p>
       <div class="window-actions">
-        <button type="button" class="window-launch">이 칸 크기로 열기</button>
+        <button type="button" class="window-launch">창 열기</button>
         <a target="_blank" rel="noopener noreferrer" title="PC Chrome에서는 우클릭 후 ‘분할 뷰에서 링크 열기’를 선택할 수 있습니다.">새 탭에서 열기 ↗</a>
       </div>
-      <button type="button" class="window-embed">분할 안에서 다시 열기</button>
+      <button type="button" class="window-embed">창 전용 끄고 분할 안에서 열기</button>
     </div>
   </div>
 </template>
