@@ -2,11 +2,10 @@
 
 ## 저장소 기준
 
-- 원격 저장소: `https://github.com/kinorossiuk/wp_sms_api_reminder`
+- 현재 GitHub 저장소는 `https://github.com/kinorossiuk/rossi-tools`이다.
 - 작업 시작 시 현재 디렉터리에 Git 메타데이터가 없으면 위 원격 저장소의 `main`을 기준으로 복구·동기화한다.
-- GitHub 푸시는 SSH 원격 `git@github.com:kinorossiuk/wp_sms_api_reminder.git`와 `/home/khadas/.ssh/wp_sms_api_reminder` 키를 `IdentitiesOnly=yes`로 사용한다. 키 내용·비밀값은 출력하거나 커밋하지 않는다.
-- GitHub 키 지문은 `SHA256:yDdYXy8gPdmkryrh8YBCW2huaZwYXbigdlE0cwEI3h4`이며, `wp_sms_api_reminder`에 읽기·쓰기 권한이 있다.
-- cPanel 운영 배포용 키는 `/home/khadas/.ssh/rossiuk_cpanel_deploy`이며, GitHub 푸시에는 사용하지 않는다.
+- GitHub 푸시는 SSH 원격 `git@github.com:kinorossiuk/wp_sms_api_reminder.git`와 `/home/puyen/.ssh/wp_sms_api_reminder` 키를 `IdentitiesOnly=yes`로 사용한다. 키 내용·비밀값은 출력하거나 커밋하지 않는다.
+- GitHub 키 지문은 `SHA256:yDdYXy8gPdmkryrh8YBCW2huaZwYXbigdlE0cwEI3h4`이다. 기존 SSH 원격은 현재 저장소로 연결된다.
 
 ## 완료 및 배포
 
@@ -15,9 +14,10 @@
   1. 작업과 관련된 파일만 검토하고 검사한다.
   2. `main`의 최신 원격 이력 위에 커밋한다.
   3. 커밋을 `origin/main`에 푸시한다.
-  4. 기존 태그를 확인하고 변경 성격에 맞는 주석 태그를 생성해 푸시한다.
-  5. 원격의 브랜치와 태그가 새 커밋을 가리키는지 다시 확인한다.
-- GitHub 푸시와 운영 배포를 같은 것으로 취급하지 않는다. 운영 반영은 cPanel Git Version Control에서 `Update from Remote`와 `Deploy HEAD Commit`을 순서대로 실행해야 완료된다.
-- cPanel에 접근할 수 없으면 GitHub 반영까지만 완료했다고 명확히 적고, 남은 두 작업을 사용자에게 안내한다.
-- `.ssh`, API 키, 비밀번호, 웹 루트 밖의 운영 설정 파일은 절대 커밋하지 않는다.
+  4. 기존 태그를 확인하고 변경 성격에 맞는 `vX.Y.Z` 주석 태그를 만들어 푸시한다. 운영 배포가 요청된 경우에만 주석 마지막 문단에 `Deploy-from: vX.Y.Z`를 한 줄로 넣는다. 여기에 적는 버전은 실제 직전 운영 태그이며 GitHub의 최신 태그와 다를 수 있다.
+  5. 원격 `main`과 주석 태그가 가리키는 커밋을 다시 확인한다.
+- 운영 배포는 GitHub Actions의 **iwinv 운영 배포**(`.github/workflows/deploy.yml`)로 진행한다. **iwinv 연결 확인**은 읽기 전용이다. 운영 파일을 로컬에서 직접 업로드하지 않는다.
+- 운영 배포 워크플로에서 `production` 환경의 `IWINV_SFTP_PASSWORD`는 배포 단계에만 전달한다. 서버 지문 확인과 1회 인증, 직전 운영본 대조, 원본 백업, 공개 파일 교체, SFTP 및 HTTPS 검증을 유지한다.
+- 배포 완료 전 해당 태그 실행의 `publish` 작업 성공과 `https://rossiuk.xyz/` 및 변경된 경로의 실제 응답을 확인한다. 건너뛴 작업은 배포 성공으로 보지 않는다. 최종 응답에 태그, 실행 링크와 확인 범위를 적는다.
+- `.ssh`, API 키, 비밀번호, `.rossi-tools` 및 기타 운영 설정 파일은 절대 커밋하거나 로그에 출력하지 않는다.
 - 네트워크, 권한 또는 Git 이력 문제로 배포하지 못하면 완료했다고 표현하지 말고 정확한 차단 원인과 보존된 변경 상태를 보고한다.

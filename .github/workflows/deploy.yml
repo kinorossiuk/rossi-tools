@@ -1,0 +1,90 @@
+name: iwinv 운영 배포
+run-name: iwinv 운영 배포 · ${{ github.ref_name }}
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      base: ${{ steps.release.outputs.base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 주석 태그와 직전 운영 버전 확인
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          version='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          [[ "$GITHUB_REF_NAME" =~ $version ]]
+          test "$(git cat-file -t "$GITHUB_REF")" = tag
+          base=$(git for-each-ref --format='%(trailers:key=Deploy-from,valueonly,unfold)' "$GITHUB_REF")
+          if [[ -z "$base" ]]; then
+            echo "Deploy-from 지정이 없어 GitHub에만 릴리스합니다."
+            exit 0
+          fi
+          [[ "$base" =~ $version && "$base" != "$GITHUB_REF_NAME" ]]
+          test "$(git cat-file -t "refs/tags/$base")" = tag
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)"
+          test "$(git rev-parse origin/main)" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor "refs/tags/$base^{commit}" HEAD
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+      - name: PHP, JavaScript, 호스팅 경로 및 배포 복구 검사
+        run: |
+          set -euo pipefail
+          for file in *.php app/*.php tools/*.php; do php -l "$file"; done
+          for file in static/*.js; do node --check "$file"; done
+          sh tests/check-hosting-paths.sh
+          /usr/bin/python3 -IB tests/deploy_iwinv.py -b
+
+  publish:
+    needs: verify
+    if: needs.verify.outputs.base != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: iwinv-connection-check
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://rossiuk.xyz/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 공개 파일 패키지 생성 및 SFTP 클라이언트 준비
+        env:
+          BASE: ${{ needs.verify.outputs.base }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse origin/main)" = "$(git rev-parse HEAD)"
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)"
+          base_sha=$(git rev-parse "refs/tags/$BASE^{commit}")
+          release_sha=$(git rev-parse HEAD)
+          previous_zip=$(sh bin/package-web.sh "$base_sha")
+          release_zip=$(sh bin/package-web.sh "$release_sha")
+          {
+            echo "BASE_SHA=$base_sha"
+            echo "RELEASE_SHA=$release_sha"
+            echo "PREVIOUS_ZIP=$previous_zip"
+            echo "RELEASE_ZIP=$release_zip"
+          } >> "$GITHUB_ENV"
+          if ! /usr/bin/python3 -I -c 'import paramiko' 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-paramiko
+          fi
+      - name: 운영본 대조 및 백업, 파일 교체, SFTP와 HTTPS 검증
+        env:
+          IWINV_SFTP_PASSWORD: ${{ secrets.IWINV_SFTP_PASSWORD }}
+        run: /usr/bin/python3 -I -u bin/deploy_iwinv.py

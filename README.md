@@ -111,11 +111,11 @@ WebM 생성은 `MediaRecorder`를 사용하는 Chrome 또는 Edge에서 가장 �
 호스팅 계정의 MySQL 데이터베이스와 사용자를 확인합니다. SSH가 없는 호스팅에서는
 웹 DB 관리의 가져오기 메뉴로 `database/sms_schema.sql`을 실행한 뒤 웹 설정 화면에서
 연결 정보를 저장합니다. 기존 기록을 옮길 때는 DB 덤프와 원래 `sms.php`의 암호화 키가
-함께 필요합니다. cPanel에서는 **MySQL Databases**에서 권한을 부여하고 웹 설정을
-저장한 뒤 터미널에서 테이블을 생성할 수도 있습니다.
+함께 필요합니다. 해당 계정에서 PHP CLI를 사용할 수 있다면 DB 권한을 부여하고
+웹 설정을 저장한 뒤 저장소 루트에서 테이블을 생성할 수도 있습니다.
 
 ```bash
-php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/setup-sms-db.php
+php bin/setup-sms-db.php
 ```
 
 SOLAPI 콘솔에서 발신번호를 사전에 등록·활성화해야 합니다. 예약 발송은 SOLAPI가 직접
@@ -191,11 +191,12 @@ QR 인코딩에는 `qrcode-generator` v2.0.4(MIT)를 `static/vendor/`에 포함�
 - 작업별 실패 기록 및 재시도 간격 적용
 - 토큰 해시, 실행 상태와 로그는 모두 보호 폴더에 저장
 
-배포 후 전용 토큰을 생성합니다. 출력된 원본 토큰은 서버에 저장되지 않으며 다시
-표시할 수 없습니다.
+최초 설정 시 전용 토큰을 생성합니다. 일반 배포에서는 기존 토큰을 유지합니다.
+아래 CLI 명령은 보호 폴더에 접근할 수 있는 환경의 저장소 루트에서 실행합니다.
+출력된 원본 토큰은 서버에 저장되지 않으며 다시 표시할 수 없습니다.
 
 ```bash
-php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/set-cron-token.php
+php bin/set-cron-token.php
 ```
 
 cron-job.org 작업 설정:
@@ -210,8 +211,7 @@ cron-job.org 작업 설정:
 서버에서 작업을 강제로 시험하려면 다음 명령을 사용합니다.
 
 ```bash
-php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/run-cron.php --force
-cat /home/hkz3dtrsnk2pyzow/.rossi-tools/cron-status.json
+php bin/run-cron.php --force
 ```
 
 토큰이 노출되면 `set-cron-token.php`를 다시 실행하고 cron-job.org의 헤더 값을 새
@@ -231,20 +231,22 @@ cat /home/hkz3dtrsnk2pyzow/.rossi-tools/cron-status.json
 
 ## 최초 비밀번호 설정
 
-cPanel 터미널에서 Git 저장소의 설정 스크립트를 실행합니다.
+PHP CLI를 쓸 수 있는 환경의 저장소 루트에서 실행합니다. 서버 터미널이 없는 경우
+아래 호스팅 이전 절차의 별도 로컬 홈을 사용합니다.
 
 ```bash
-php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/set-password.php
+php bin/set-password.php
 ```
 
 12자 이상의 비밀번호를 두 번 입력합니다. 입력값은 터미널 화면에 표시되지 않습니다.
 
 ## 추가 비밀번호 설정
 
-기존 비밀번호를 유지한 채 한 개를 더 허용하려면 cPanel 터미널에서 아래 명령을 실행합니다.
+기존 비밀번호를 유지한 채 한 개를 더 허용하려면 해당 보호 폴더에 접근할 수 있는
+환경의 저장소 루트에서 아래 명령을 실행합니다.
 
 ```bash
-php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/add-password.php
+php bin/add-password.php
 ```
 
 추가 비밀번호도 12자 이상이어야 하며, 실행 후 기존·추가 비밀번호 모두 로그인에 사용할 수 있습니다. 비밀번호 해시는 보호 폴더의 `security.php`에만 저장됩니다.
@@ -252,16 +254,50 @@ php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/add-password.php
 관리자가 차단됐을 때는 아래 명령으로 모든 IP 잠금 기록만 초기화할 수 있습니다.
 
 ```bash
-php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/clear-lockouts.php
+php bin/clear-lockouts.php
 ```
 
 특정 IP만 해제하려면 아래처럼 실행합니다.
 
 ```bash
-php /home/hkz3dtrsnk2pyzow/repositories/wp_sms_api_reminder/bin/unblock-ip.php 203.0.113.12
+php bin/unblock-ip.php 203.0.113.12
 ```
 
 ## 배포
+
+### GitHub Actions로 iwinv 운영 배포
+
+운영 주소는 [rossiuk.xyz](https://rossiuk.xyz/)입니다.
+[운영 배포 워크플로](.github/workflows/deploy.yml)는 새 주석 태그를 푸시할 때
+실행됩니다. 수동으로 실행하는 **iwinv 연결 확인**은 서버 파일을 변경하지 않습니다.
+
+1. 직전 운영 배포의 성공 기록과 현재 서비스 버전을 확인합니다. 최신 GitHub 태그가
+   운영 버전과 다를 수 있습니다. 관련 파일을 검사하고 최신 `main` 위에 커밋해 푸시합니다.
+2. 변경 성격에 맞는 새 `vX.Y.Z` 주석 태그를 만듭니다. 운영에 반영할 때는 주석의
+   마지막 문단에 직전 운영 태그를 `Deploy-from: vX.Y.Z` 형식으로 적습니다.
+   이 줄을 생략하면 검사만 실행하고 운영 배포는 건너뜁니다.
+3. 아래는 운영 버전이 `v1.25.0`이고 새 버전이 `v1.26.1`일 때의 예입니다.
+   원격 `main`과 태그가 같은 커밋을 가리키는지 확인합니다.
+
+```bash
+git tag -a v1.26.1 -m 'ROSSI TOOLS v1.26.1' -m 'Deploy-from: v1.25.0'
+git push origin refs/tags/v1.26.1
+git ls-remote origin refs/heads/main 'refs/tags/v1.26.1^{}'
+```
+
+4. [Actions 실행 목록](https://github.com/kinorossiuk/rossi-tools/actions/workflows/deploy.yml)에서
+   해당 태그의 `verify`와 `publish` 성공을 확인한 뒤 실제 운영 주소와 변경 경로를 확인합니다.
+
+`publish`는 iwinv 서버의 지문을 확인한 후 `production` 환경의 `IWINV_SFTP_PASSWORD`로
+한 번 로그인합니다. `bin/package-web.sh`로 묶은 두 버전을 기준으로 공개 파일과
+보호 폴더 권한을 대조합니다. 예상 밖의 변경, 부분 반영, 기존 공개 파일 삭제가 있으면
+쓰기를 중단합니다. 운영 설정·세션·DB는 패키지에 포함하지 않습니다.
+
+변경할 기존 파일과 복구 목록은 보호 폴더의 `backup-실행번호-시도번호`에 보관합니다.
+새 파일을 임시 경로에서 대조한 뒤 파일별로 교체합니다. 교체 후 SFTP 또는 HTTPS 검증에
+실패하면 같은 연결에서 원본을 복원하고 새 파일을 회수합니다. 연결이 끊기거나 다른 변경이
+발견되면 실행 기록과 백업의 `manifest.json`을 대조해 복구 상태를 먼저 확인합니다.
+같은 배포의 재실행에서 이미 모든 파일이 일치하면 다시 쓰지 않고 검증만 합니다.
 
 ### 독립 웹호스팅 계정으로 이전
 
@@ -309,15 +345,3 @@ HOME="$private_home" php bin/set-cron-token.php
    서버에서 웹 접근 제한이 해제되면 파일이 노출될 수 있으므로 웹 서버나 권한이 변경될 때마다
    차단을 다시 확인합니다. 루트의 재작성 규칙이나 보호 폴더 권한이 맞지 않으면 앱이
    저장소 사용을 거부합니다. CLI에서 설정을 만들 때는 로컬의 별도 홈을 사용합니다.
-
-### 기존 cPanel 계정
-
-1. 검사한 변경만 커밋하고 `origin/main`에 푸시합니다.
-2. 변경 성격에 맞는 주석 태그를 생성하고 원격에 푸시합니다.
-3. 원격 브랜치와 태그가 새 커밋을 가리키는지 확인합니다.
-4. cPanel Git Version Control에서 `Update from Remote`를 실행합니다.
-5. 이어서 `Deploy HEAD Commit`을 실행합니다.
-
-GitHub 푸시만으로는 운영 사이트 배포가 완료되지 않습니다. `.cpanel.yml`이 필요한
-공개 파일만 `/home/hkz3dtrsnk2pyzow/public_html/rossiuk.xyz/`로 복사합니다.
-Codex 작업 시 상세 완료 기준은 저장소 루트의 `AGENTS.md`를 따릅니다.
