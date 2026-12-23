@@ -170,6 +170,12 @@ body:has(.split-view) { min-height: 0; }
 .pane-index { display: grid; place-items: center; border-radius: 5px; min-width: 23px; height: 23px; background: var(--line); color: var(--text); font-size: .76rem; font-variant-numeric: tabular-nums; }
 .selected .pane-index { background: var(--acid); color: var(--bg); }
 .pane-bar .pane-window { font-size: .75rem; color: var(--text); }
+.pane-bar .pane-mode { border-color: var(--line); font-size: .74rem; }
+.pane-bar .pane-mode[aria-pressed=true] { color: var(--acid); border-color: #637634; background: #242d19; }
+@container (max-width: 340px) {
+  .pane-bar :is(button, a) { padding-inline: 4px; }
+  .pane-pick svg { display: none; }
+}
 .pane-body { display: grid; min-width: 0; grid-template: minmax(0,1fr) / minmax(0,1fr); position: relative; }
 .pane-body iframe { border: 0; height: 100%; width: 100%; background: var(--bg); }
 .pane-body iframe[aria-busy] { visibility: hidden; }
@@ -197,6 +203,14 @@ body:has(.split-view) { min-height: 0; }
 }
 .pane-empty:hover::before { color: var(--bg); background: var(--acid); }
 .pane-message { align-self: center; justify-self: center; width: min(90%, 310px); text-align: center; line-height: 1.6; word-break: keep-all; color: var(--muted); }
+.window-card { display: grid; overflow: auto; text-align: center; padding: 14px 8px; background: var(--bg); }
+.window-card > div { margin: auto; min-width: 0; }
+.window-card strong { font-size: .96rem; overflow-wrap: anywhere; }
+.window-card .pane-message { margin: 6px auto 12px; font-size: .8rem; }
+.window-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; font-size: .78rem; }
+.window-actions a { border-color: var(--line); color: var(--text); }
+.window-actions .window-launch, .window-actions .window-launch:enabled:hover { color: var(--bg); background: var(--acid); }
+.window-card .window-embed { margin-top: 6px; font-size: .75rem; text-decoration: underline; text-underline-offset: 3px; }
 .split-footer { padding: 7px 14px; font-size: .74rem; justify-content: space-between; color: var(--muted); gap: 12px; }
 .pane-jumps { display: none; }
 #save-status { margin-left: auto; }

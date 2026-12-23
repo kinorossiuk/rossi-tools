@@ -21,8 +21,21 @@
   const createId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   let state = readState();
   let selectedFilterId = 'all';
-  const writeState = () => { try { localStorage.setItem(storageKey, JSON.stringify({ version: 2, filters: state.filters, links: state.links })); return true; } catch (_) { error.textContent = '브라우저 저장소를 사용할 수 없습니다.'; return false; } };
-  writeState();
+  const writeState = () => {
+    // Opening the dashboard after login must never overwrite unreadable work links.
+    if (state.unavailable) {
+      error.textContent = '기존 링크를 읽지 못했습니다. 저장 공간을 확인하고 새로고침하세요.';
+      return false;
+    }
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({ version: 2, filters: state.filters, links: state.links }));
+      return true;
+    } catch {
+      error.textContent = '브라우저 저장소를 사용할 수 없습니다.';
+      return false;
+    }
+  };
+  if (state.migrate) writeState();
   const selectedFilter = () => state.filters.find((filter) => filter.id === selectedFilterId) ?? null;
   const linksForSelection = () => selectedFilterId === 'all' ? state.links : state.links.filter((link) => link.filterId === selectedFilterId);
   const populateFilterOptions = (selected = '') => { filterInput.replaceChildren(); const none = document.createElement('option'); none.value = ''; none.textContent = '필터 없음'; filterInput.append(none); state.filters.forEach((filter) => { const option = document.createElement('option'); option.value = filter.id; option.textContent = filter.name; filterInput.append(option); }); filterInput.value = state.filters.some((filter) => filter.id === selected) ? selected : ''; };
@@ -39,6 +52,12 @@
   const render = () => {
     renderFilters(); grid.replaceChildren();
     const visibleLinks = linksForSelection().map((link, index) => ({ link, index })).sort((left, right) => Number(right.link.favorite) - Number(left.link.favorite) || left.index - right.index).map(({ link }) => link);
+    if (state.unavailable) {
+      summary.textContent = '저장된 링크를 읽을 수 없습니다. 브라우저 저장 공간을 확인하고 새로고침하세요.';
+      addFilterButton.disabled = true;
+      document.querySelector('#add-work-link').disabled = true;
+      return;
+    }
     const filter = selectedFilter(); summary.textContent = `${state.links.length} / ${maxLinks}개 · ${filter ? `${filter.name} 필터` : '전체'} · 현재 브라우저에 저장`;
     if (visibleLinks.length === 0) { const empty = document.createElement('div'); empty.className = 'work-link-empty'; empty.textContent = filter ? `“${filter.name}” 필터에 등록된 업무 도구가 없습니다.` : '등록된 업무 도구가 없습니다. “링크 등록”을 눌러 사내 도구를 추가해 주세요.'; grid.append(empty); return; }
     visibleLinks.forEach((link) => {

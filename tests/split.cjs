@@ -311,6 +311,97 @@ async function run() {
   assert.equal(await pane(1).locator('iframe').count(), 0);
   console.log(engine, 'drag and swap, X-Frame-Options / CSP restrictions, isolated popup and tab fallback OK');
 
+  await choose('tool:json');
+  await frame(1).locator('#json-input').fill('저장하지 않을 입력');
+  assert.equal(await pane(1).locator('.pane-mode').isVisible(), false);
+  assert.equal(await pane(2).locator('.pane-mode').isVisible(), false);
+  await openOther(pane(0).locator('.pane-mode'), 'deny.example.test');
+  assert.equal(await pane(0).locator('iframe').count(), 0);
+  assert.equal(await pane(0).locator('.pane-mode').getAttribute('aria-pressed'), 'true');
+  assert.equal(await frame(1).locator('#json-input').inputValue(), '저장하지 않을 입력');
+  await openOther(pane(0).locator('.window-launch'), 'deny.example.test');
+  await openOther(pane(0).locator('.window-card a'), 'deny.example.test');
+  const saved = await stored();
+  assert.deepEqual(saved.windowOnly, [saved.tabs[saved.active].slots[0]]);
+  assert.doesNotMatch(JSON.stringify(saved), /https?:|example\.test|저장하지 않을 입력|ROSSITOOLSSESSID/);
+  await shot('window');
+  for (const width of [850, 390, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    const overflow = await pane(0).evaluate(node => ['.window-card', '.pane-bar'].some(selector => {
+      const el = node.querySelector(selector);
+      return el.scrollWidth - el.clientWidth > 1;
+    }));
+    assert.equal(overflow, false, 'window layout at ' + width);
+    if (width === 390) await shot('window-mobile');
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  console.log(engine, 'remember window-only link, isolated popup, tab, neighboring tool and narrow screens OK');
+
+  // Both logout and session expiry should lead back to the saved workspace.
+  remote.length = 0;
+  for (const action of ['logout', 'idle', 'cookies']) {
+    if (action === 'logout') {
+      await page.locator('.logout-form button').click();
+    } else {
+      if (action === 'idle') {
+        // Age the local PHP fixture's own session, without changing the production timeout.
+        const session = (await context.cookies(base)).find(cookie => cookie.name === 'ROSSITOOLSSESSID');
+        const file = path.join(work, 'sessions', 'sess_' + session.value);
+        const before = fs.readFileSync(file, 'utf8');
+        const aged = before.replace(/last_activity\|i:\d+;/, 'last_activity|i:1;');
+        assert.notEqual(aged, before);
+        fs.writeFileSync(file, aged);
+      } else {
+        await context.clearCookies();
+      }
+      await page.reload();
+    }
+    await page.locator('#password').waitFor();
+    assert.equal(page.url(), split);
+    assert.deepEqual(await stored(), saved);
+    assert.equal(await page.locator('#split-view, iframe').count(), 0);
+    await page.fill('#password', password);
+    await page.locator('.access-main button').click();
+    await pane(0).locator('.window-launch').waitFor();
+    assert.equal(page.url(), split);
+    assert.equal(await phase('창 열기').getAttribute('aria-selected'), 'true');
+    assert.equal(await visiblePanes(), 3);
+    assert.equal(await frame(1).locator('#json-input').inputValue(), '');
+    assert.deepEqual(await stored(), saved);
+    assert.deepEqual(remote, [], 'do not embed window-only sites or reopen popups after ' + action);
+  }
+  await phase('sandbox').click();
+  await frame(0).locator('#query').waitFor();
+  assert.equal(await visiblePanes(), 4);
+  assert.deepEqual(remote, ['sandbox.example.test']);
+  await phase('창 열기').click();
+  await pane(0).locator('.window-embed').click();
+  await pane(0).locator('iframe').waitFor({ state: 'attached' });
+  assert.deepEqual((await stored()).windowOnly, []);
+  assert.equal(await pane(0).locator('.pane-mode').getAttribute('aria-pressed'), 'false');
+  console.log(engine, 'logout, PHP idle timeout and cookie loss restore saved tabs and link modes after login OK');
+
+  // If just the link registry fails to load, both pages must leave valid disk data alone.
+  const snapshot = () => page.evaluate(keys => keys.map(key => localStorage.getItem(key)), [linkKey, layoutKey]);
+  const previous = await snapshot();
+  const interrupted = await context.newPage();
+  await interrupted.addInitScript(key => {
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (name) {
+      if (name === key) throw new DOMException('temporarily unavailable', 'SecurityError');
+      return read.call(this, name);
+    };
+  }, linkKey);
+  await interrupted.goto(base);
+  assert.match(await interrupted.textContent('#work-link-summary'), /읽을 수 없습니다/);
+  await interrupted.goto(split);
+  await interrupted.click('button[data-count="4"]');
+  assert.match(await interrupted.textContent('#save-status'), /자동 저장을 멈췄습니다/);
+  assert.deepEqual(await snapshot(), previous);
+  await interrupted.close();
+  await page.bringToFront();
+  console.log(engine, 'a temporary link-store read error cannot erase registered sites or saved panes OK');
+
   await page.click('#phase-add');
   await nameTab('도구 확인');
   await count(4);

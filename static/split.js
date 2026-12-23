@@ -26,6 +26,7 @@
   let board;
   let drag = null;
   let savedLayout = null;
+  let storageReadFailed = false;
 
   // Keep link URLs in the existing link store. Never turn saved tab text into a URL.
   for (const button of byId('tool-list').children) {
@@ -48,7 +49,15 @@
   }
 
   function readLinks() {
-    const { links, filters } = store.readState();
+    const { links, filters, unavailable } = store.readState();
+    if (unavailable) {
+      // An interrupted read is not an instruction to remove links from saved panes.
+      storageReadFailed = true;
+      filter.hidden = true;
+      byId('site-empty').hidden = false;
+      byId('site-empty').textContent = '저장된 업무 링크를 읽지 못했습니다. 새로고침해 주세요.';
+      return false;
+    }
     const previous = filter.value;
     filter.replaceChildren(new Option('모든 필터', ''));
     for (const entry of filters) filter.add(new Option(entry.name, entry.id));
@@ -61,7 +70,8 @@
       const url = new URL(link.url);
       const key = 'link:' + link.id;
       if (sources.has(key) || url.username || url.password) continue;
-      sources.set(key, { key, name: link.name, host: url.host, url: link.url, filterId: link.filterId });
+      const canEmbed = url.protocol === 'https:' && url.origin !== location.origin;
+      sources.set(key, { key, name: link.name, host: url.host, url: link.url, filterId: link.filterId, canEmbed });
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.source = key;
@@ -77,8 +87,13 @@
     }
     byId('site-empty').textContent = list.children.length ? '해당하는 사이트가 없습니다.' : '링크 관리에서 업무 사이트를 등록하세요.';
     filterList();
+    return true;
   }
   readLinks();
+
+  const knownWindowLinks = keys => Array.isArray(keys)
+    ? [...new Set(keys.filter(key => sources.get(key)?.canEmbed))]
+    : [];
 
   function makeTab(data) {
     return {
@@ -98,7 +113,7 @@
       const saved = JSON.parse(savedLayout);
       if (Array.isArray(saved?.tabs) && saved.tabs.length && saved.tabs.every(tab => tab && cleanName(tab.name))) {
         const active = Number.isInteger(saved.active) ? clamp(saved.active, 0, saved.tabs.length - 1) : 0;
-        return { active, tabs: saved.tabs.map(makeTab) };
+        return { active, tabs: saved.tabs.map(makeTab), windowOnly: knownWindowLinks(saved.windowOnly) };
       }
     } catch { /* A new layout also works in memory. */ }
     // Only seed new workspaces. Saved names, filters and deletions take precedence.
@@ -106,7 +121,7 @@
       const matching = Array.from(filter.options).find(option => option.text.toLowerCase() === name);
       return makeTab({ name, filterId: matching?.value });
     });
-    return { active: 0, tabs: initial };
+    return { active: 0, tabs: initial, windowOnly: [] };
   }
   const state = load();
   const current = () => state.tabs[state.active];
@@ -118,6 +133,11 @@
     const status = byId('save-status');
     const replace = byId('save-this-window');
     replace.hidden = true;
+    if (storageReadFailed) {
+      status.textContent = '저장 공간을 읽지 못해 자동 저장을 멈췄습니다. 새로고침해 주세요.';
+      status.classList.add('error');
+      return;
+    }
     try {
       const latest = localStorage.getItem(storageKey);
       const value = JSON.stringify(state);
@@ -129,7 +149,7 @@
       }
       if (latest !== value) localStorage.setItem(storageKey, value);
       savedLayout = value;
-      status.textContent = '분할 설정 자동 저장';
+      status.textContent = '이 브라우저에 배치 저장됨';
       status.classList.remove('error');
     } catch {
       status.textContent = '저장 공간을 사용할 수 없어 변경 내용이 유지되지 않습니다.';
@@ -138,6 +158,10 @@
   }
   byId('save-this-window').addEventListener('click', () => {
     if (confirm('다른 창에서 저장한 탭과 분할 설정을 이 창의 설정으로 덮어쓸까요?')) save(true);
+  });
+  // A mobile browser can suspend a resize before the pointer is released.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && board?.classList.contains('resizing')) save();
   });
 
   function toggleSources(open, focus = true) {
@@ -168,13 +192,35 @@
     body.replaceChildren(p);
   }
 
+  function showWindowCard(body, item) {
+    // An already loaded page can still have the previous release's pane template.
+    const template = byId('window-template');
+    if (!template) return showMessage(body, '새 창이나 새 탭에서 열어 주세요.');
+    const card = template.content.firstElementChild.cloneNode(true);
+    card.querySelector('strong').textContent = item.host;
+    card.querySelector('.pane-message').textContent = item.canEmbed
+      ? '이 링크는 별도 창이나 탭에서 열립니다.'
+      : '이 주소는 새 창이나 새 탭에서 열어 주세요.';
+    card.querySelector('a').href = item.url;
+    card.querySelector('.window-embed').hidden = !item.canEmbed;
+    body.replaceChildren(card);
+  }
+
   // Preserve each live frame when resizing, rearranging, renaming or switching tabs.
   const loaded = new WeakMap();
   function setContent(pane, item) {
     const previous = loaded.get(pane);
-    if (previous === item) return;
+    const mode = pane.querySelector('.pane-mode');
+    const separate = !!item?.canEmbed && state.windowOnly.includes(item.key);
+    const wasSeparate = mode?.getAttribute('aria-pressed') === 'true';
+    if (previous === item && separate === wasSeparate) return;
     loaded.set(pane, item);
     const body = pane.querySelector('.pane-body');
+    if (mode) {
+      mode.hidden = !item?.canEmbed;
+      mode.setAttribute('aria-pressed', String(separate));
+      mode.title = separate ? '창 전용 해제 후 분할 안에서 열기' : '연결이 거부되면 이 링크를 항상 별도 창으로 열기';
+    }
     const pick = pane.querySelector('.pane-pick');
     pick.draggable = !!item;
     pick.title = item ? item.name + (item.host ? ' · ' + item.host : '') + ' · 클릭해서 변경, 끌어서 위치 교환' : '이 칸에 열 항목 선택';
@@ -194,7 +240,11 @@
       return;
     }
     pane.querySelector('.pane-link').href = item.url;
-    if (previous?.url === item.url) {
+    if (!item.tool && (!item.canEmbed || separate)) {
+      showWindowCard(body, item);
+      return;
+    }
+    if (previous?.url === item.url && !wasSeparate) {
       const frame = body.querySelector('iframe');
       if (frame) frame.title = item.name;
       return;
@@ -217,17 +267,28 @@
         frame.removeAttribute('aria-busy');
       });
     } else {
-      const url = new URL(item.url);
-      if (url.protocol !== 'https:' || url.origin === location.origin) {
-        showMessage(body, '이 주소는 새 창이나 새 탭에서 열어 주세요. 내부 도구는 목록의 도구에서 선택할 수 있습니다.');
-        return;
-      }
       // A cross-origin load event cannot tell us whether framing was denied.
       // Keep the window and tab actions available even when the browser shows an error.
       frame.sandbox = 'allow-forms allow-scripts allow-same-origin allow-popups allow-downloads';
       frame.src = item.url;
     }
     body.replaceChildren(frame);
+  }
+
+  function toggleWindowMode(pane) {
+    const item = loaded.get(pane);
+    if (!item?.canEmbed) return;
+    const separate = !state.windowOnly.includes(item.key);
+    if (separate) state.windowOnly.push(item.key);
+    else state.windowOnly = state.windowOnly.filter(key => key !== item.key);
+    // Keep other links, tools and their drafts mounted. Only this link changes mode.
+    for (const other of boards.querySelectorAll('.split-pane')) {
+      if (loaded.get(other)?.key === item.key) setContent(other, item);
+    }
+    save();
+    describeLayout();
+    if (separate) openWindow(pane);
+    else pane.querySelector('.pane-mode').focus();
   }
 
   function setRatio(axis, value) {
@@ -301,12 +362,12 @@
   }
 
   function describeLayout() {
-    const hasSite = visible().some(key => key?.startsWith('link:'));
+    const showsSite = visible().some(key => sources.get(key)?.canEmbed && !state.windowOnly.includes(key));
     if (mobile.matches) {
-      byId('split-status').textContent = hasSite ? '사이트가 안 보이면 새 창을 누르세요.' : '번호를 눌러 화면으로 이동하세요.';
+      byId('split-status').textContent = showsSite ? '연결 거부 시 창 전용을 누르세요.' : '번호를 눌러 화면으로 이동하세요.';
     } else {
-      byId('split-status').textContent = hasSite
-        ? '사이트가 보이지 않거나 로그인이 안 되면 해당 칸의 새 창 버튼을 사용하세요.'
+      byId('split-status').textContent = showsSite
+        ? '연결이 거부되면 창 전용을 누르세요. 이 링크의 열기 방식을 기억합니다.'
         : '경계선을 끌어 크기를 조절하고, 화면 제목을 끌어 위치를 바꿀 수 있습니다.';
     }
   }
@@ -522,7 +583,9 @@
     if (event.target.closest('.pane-pick, .pane-empty')) {
       selectSlot(index);
       toggleSources(true);
-    } else if (event.target.closest('.pane-window')) {
+    } else if (event.target.closest('.pane-mode, .window-embed')) {
+      toggleWindowMode(pane);
+    } else if (event.target.closest('.pane-window, .window-launch')) {
       openWindow(pane);
     } else if (event.target.closest('.pane-clear')) {
       assign(index, null);
@@ -577,7 +640,11 @@
   });
 
   function refreshLinks() {
-    readLinks();
+    if (!readLinks()) {
+      save();
+      return;
+    }
+    state.windowOnly = knownWindowLinks(state.windowOnly);
     for (const tab of state.tabs) {
       if (!Array.from(filter.options).some(option => option.value === tab.filterId)) tab.filterId = '';
       tab.slots = tab.slots.map(key => sources.has(key) ? key : null);

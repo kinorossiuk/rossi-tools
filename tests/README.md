@@ -5,6 +5,9 @@ login, work links and short-link storage. Playwright supplies mock admin pages,
 including one with framing disabled. The suite checks dashboard shortcuts,
 2–4 pane layouts, resizing and swapping, phase tabs and filters, saved settings,
 cross-window changes, slow tool startup, narrow viewports and popup fallback.
+It checks window-only links and layout restoration after logout, an expired
+local PHP session and cookie loss. A failed link-registry read must leave
+previously saved links and pane assignments intact.
 It opens the SMS settings screen without saving settings or sending messages.
 
 ```bash

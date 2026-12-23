@@ -3,11 +3,11 @@ declare(strict_types=1);
 
 require __DIR__ . '/app/auth.php';
 
-$auth = rossi_auth_gate();
+$requestedTool = trim((string) ($_GET['tool'] ?? ''));
+$auth = rossi_auth_gate($requestedTool === 'split');
 $status = (string) ($auth['status'] ?? 'setup');
 $nonce = htmlspecialchars((string) ($auth['nonce'] ?? ''), ENT_QUOTES, 'UTF-8');
 $tools = require __DIR__ . '/app/tools.php';
-$requestedTool = trim((string) ($_GET['tool'] ?? ''));
 $currentTool = $requestedTool !== '' && isset($tools[$requestedTool]) ? $requestedTool : '';
 $isSplit = $status === 'authenticated' && $requestedTool === 'split';
 $isPanel = $status === 'authenticated' && $currentTool !== '' && ($_GET['panel'] ?? '') === '1';

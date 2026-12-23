@@ -12,7 +12,7 @@ declare(strict_types=1);
       </button>
     </div>
     <a href="/" class="split-home">대시보드</a>
-    <form class="logout-form" method="post" action="/">
+    <form class="logout-form" method="post" action="/tools/split/">
       <input type="hidden" name="action" value="logout">
       <input type="hidden" name="csrf" value="<?= e((string) $auth['csrf']) ?>">
       <button type="submit">로그아웃</button>
@@ -107,7 +107,7 @@ declare(strict_types=1);
       <h2 id="phase-heading"></h2>
       <label for="phase-name">탭 이름</label>
       <input id="phase-name" name="name" maxlength="30" required placeholder="예) cbt 2차" autocomplete="off">
-      <p>탭마다 사이트와 도구, 필터, 분할 개수와 비율을 이 브라우저에 저장합니다. 새로고침하면 작성 중인 내용은 사라질 수 있습니다. 같은 사이트의 로그인은 탭 간에 공유됩니다.</p>
+      <p>탭별 사이트와 도구, 필터, 분할 개수와 비율을 이 브라우저에 자동 저장합니다. 로그아웃하거나 세션이 만료돼도 다시 로그인하면 배치가 복원됩니다. 각 사이트의 로그인 상태와 입력 내용은 분할 설정에 저장하지 않습니다.</p>
       <div class="phase-buttons">
         <button type="button" id="phase-delete">삭제</button>
         <button type="button" id="phase-copy">복제</button>
@@ -127,6 +127,7 @@ declare(strict_types=1);
         <small class="pane-host"></small>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
+      <button type="button" class="pane-mode" hidden aria-pressed="false" title="연결이 거부되면 이 링크를 항상 별도 창으로 열기">창 전용</button>
       <button type="button" class="pane-window" title="이 칸 위치에 별도 창으로 열기">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18"/></svg>
         새 창
@@ -143,4 +144,18 @@ declare(strict_types=1);
     </header>
     <div class="pane-body"></div>
   </section>
+</template>
+
+<template id="window-template">
+  <div class="window-card">
+    <div>
+      <strong></strong>
+      <p class="pane-message"></p>
+      <div class="window-actions">
+        <button type="button" class="window-launch">이 칸 크기로 열기</button>
+        <a target="_blank" rel="noopener noreferrer" title="PC Chrome에서는 우클릭 후 ‘분할 뷰에서 링크 열기’를 선택할 수 있습니다.">새 탭에서 열기 ↗</a>
+      </div>
+      <button type="button" class="window-embed">분할 안에서 다시 열기</button>
+    </div>
+  </div>
 </template>

@@ -142,8 +142,10 @@ function rossi_page_policy(string $nonce, string $view = 'page', bool $allowForm
     header('X-Frame-Options: ' . ($view === 'panel' ? 'SAMEORIGIN' : 'DENY'));
 }
 
-function rossi_auth_gate(): array
+function rossi_auth_gate(bool $returnToSplit = false): array
 {
+    // Only fixed, same-site destinations. The layout stays in the browser.
+    $destination = $returnToSplit ? '/tools/split/' : '/';
     $nonce = bin2hex(random_bytes(16));
     rossi_page_policy($nonce);
     header('X-Content-Type-Options: nosniff');
@@ -244,7 +246,7 @@ function rossi_auth_gate(): array
         if (hash_equals((string) $_SESSION['csrf'], $csrf)) {
             $_SESSION = [];
             session_destroy();
-            header('Location: /', true, 303);
+            header('Location: ' . $destination, true, 303);
             exit;
         }
     }
@@ -295,7 +297,7 @@ function rossi_auth_gate(): array
                 $_SESSION['authenticated'] = true;
                 $_SESSION['last_activity'] = $now;
                 $_SESSION['csrf'] = bin2hex(random_bytes(32));
-                header('Location: /', true, 303);
+                header('Location: ' . $destination, true, 303);
                 exit;
             }
 
