@@ -1,3 +1,27 @@
+# Split view regression checks
+
+`split.cjs` runs a temporary copy of the PHP app on loopback with an isolated
+login, work links and short-link storage. Playwright supplies mock admin pages,
+including one with framing disabled. The suite checks dashboard shortcuts,
+2–4 pane layouts, resizing and swapping, phase tabs and filters, saved settings,
+cross-window changes, slow tool startup, narrow viewports and popup fallback.
+It opens the SMS settings screen without saving settings or sending messages.
+
+```bash
+npm install --prefix /tmp/rossi-browser-deps --cache /tmp/rossi-npm-cache playwright
+NODE_PATH=/tmp/rossi-browser-deps/node_modules node tests/split.cjs
+```
+
+Set `PHP_BIN` and `CHROME_BIN` for alternative executables, or set `SPLIT_BROWSER`
+to `firefox` or `webkit` with the corresponding Playwright engine installed.
+`SPLIT_SHOTS` selects an optional screenshot directory for Chromium and Firefox.
+The PHP test router does not apply Apache directives. On an isolated Apache
+host, also check the response headers for `/tools/split/`, `/tools/json/` and
+`/tools/json/?panel=1`. Only the last response, after login, should return a
+single `X-Frame-Options: SAMEORIGIN` header. The others should return `DENY`.
+The mock pages cannot establish whether an actual admin allows embedding or
+whether its login works with a particular browser's cookie settings.
+
 # Focus timer regression checks
 
 `timer.cjs` starts PHP on a random loopback port with a temporary login and

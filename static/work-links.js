@@ -1,9 +1,6 @@
 (() => {
   'use strict';
-  const legacyStorageKey = 'rossi-tools-work-links-v1';
-  const storageKey = 'rossi-tools-work-links-v2';
-  const maxLinks = 100;
-  const maxFilters = 30;
+  const { storageKey, maxLinks, maxFilters, normaliseUrl, cleanName, readState } = window.RossiWorkLinks;
   const grid = document.querySelector('#work-link-grid');
   const filtersRoot = document.querySelector('#work-link-filters');
   const dialog = document.querySelector('#work-link-dialog');
@@ -21,23 +18,7 @@
   const moveNextButton = document.querySelector('#move-work-filter-next');
   if (!grid || !filtersRoot || !dialog || !form || !idInput || !nameInput || !urlInput || !filterInput || !error || !deleteButton || !summary || !addFilterButton || !editFilterButton || !movePreviousButton || !moveNextButton) return;
 
-  const normaliseUrl = (value) => {
-    const candidate = value.trim(); if (!candidate) return null;
-    try { const url = new URL(candidate); return url.protocol === 'http:' || url.protocol === 'https:' ? url : null; } catch (_) { return null; }
-  };
   const createId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  const cleanName = (value, limit) => value.trim().replace(/\s+/g, ' ').slice(0, limit);
-  const cleanLinks = (value, validFilterIds = new Set()) => Array.isArray(value) ? value.filter((link) => link && typeof link.id === 'string' && typeof link.name === 'string' && cleanName(link.name, 50) !== '' && typeof link.url === 'string' && normaliseUrl(link.url)).slice(0, maxLinks).map((link) => ({ id: link.id, name: cleanName(link.name, 50), url: normaliseUrl(link.url).href, favorite: link.favorite === true, filterId: typeof link.filterId === 'string' && validFilterIds.has(link.filterId) ? link.filterId : '' })) : [];
-  const readState = () => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
-      if (saved && typeof saved === 'object' && Array.isArray(saved.filters) && Array.isArray(saved.links)) {
-        const filters = saved.filters.filter((filter) => filter && typeof filter.id === 'string' && typeof filter.name === 'string' && cleanName(filter.name, 30) !== '').slice(0, maxFilters).map((filter) => ({ id: filter.id, name: cleanName(filter.name, 30) }));
-        return { filters, links: cleanLinks(saved.links, new Set(filters.map((filter) => filter.id))) };
-      }
-      return { filters: [], links: cleanLinks(JSON.parse(localStorage.getItem(legacyStorageKey) ?? '[]')) };
-    } catch (_) { return { filters: [], links: [] }; }
-  };
   let state = readState();
   let selectedFilterId = 'all';
   const writeState = () => { try { localStorage.setItem(storageKey, JSON.stringify({ version: 2, filters: state.filters, links: state.links })); return true; } catch (_) { error.textContent = '브라우저 저장소를 사용할 수 없습니다.'; return false; } };
@@ -66,7 +47,17 @@
       const name = document.createElement('h3'); name.textContent = link.name; const host = document.createElement('p'); host.className = 'work-link-host'; host.textContent = url.host; const actions = document.createElement('div'); actions.className = 'work-link-card-actions';
       const favorite = document.createElement('button'); favorite.className = 'work-link-favorite'; favorite.type = 'button'; favorite.dataset.favoriteLinkId = link.id; favorite.textContent = link.favorite ? '★' : '☆'; favorite.setAttribute('aria-pressed', String(link.favorite)); favorite.setAttribute('aria-label', `${link.name} ${link.favorite ? '상단 고정 해제' : '상단에 고정'}`); favorite.title = link.favorite ? '상단 고정 해제' : '상단에 고정';
       const edit = document.createElement('button'); edit.className = 'work-link-edit'; edit.type = 'button'; edit.dataset.editLinkId = link.id; edit.textContent = '설정'; edit.setAttribute('aria-label', `${link.name} 링크 설정`); copy.append(name, host); actions.append(favorite, edit); top.append(copy, actions);
-      const open = document.createElement('a'); open.className = 'work-link-open'; open.href = url.href; open.target = '_blank'; open.rel = 'noopener noreferrer'; const openText = document.createElement('span'); openText.textContent = '새 탭에서 열기'; const arrow = document.createElement('span'); arrow.setAttribute('aria-hidden', 'true'); arrow.textContent = '↗'; open.append(openText, arrow); card.append(top, open); grid.append(card);
+      const open = document.createElement('a'); open.className = 'work-link-open'; open.href = url.href; open.target = '_blank'; open.rel = 'noopener noreferrer'; const openText = document.createElement('span'); openText.textContent = '새 탭에서 열기'; const arrow = document.createElement('span'); arrow.setAttribute('aria-hidden', 'true'); arrow.textContent = '↗'; open.append(openText, arrow);
+      const split = document.createElement('a');
+      split.className = 'split-link';
+      split.href = '/tools/split/#' + new URLSearchParams({ link: link.id });
+      split.textContent = '분할 열기';
+      split.setAttribute('aria-label', link.name + ' 분할 열기');
+      const row = document.createElement('div');
+      row.className = 'work-link-open-row';
+      row.append(open, split);
+      card.append(top, row);
+      grid.append(card);
     });
   };
   const openDialog = (link = null) => { form.reset(); error.textContent = ''; idInput.value = link?.id ?? ''; nameInput.value = link?.name ?? ''; urlInput.value = link?.url ?? ''; populateFilterOptions(link?.filterId ?? (selectedFilterId === 'all' ? '' : selectedFilterId)); deleteButton.hidden = !link; dialog.querySelector('#work-link-dialog-title').textContent = link ? '업무 도구 수정' : '업무 도구 등록'; dialog.showModal(); nameInput.focus(); };

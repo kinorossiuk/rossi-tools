@@ -1,0 +1,35 @@
+/* The workspace provides the title, navigation and window controls. */
+body.tool-panel { min-height: 0; }
+.tool-panel .shell { width: 100%; padding: 0; }
+.tool-panel .shell .tool-view { max-width: 100%; padding: 12px; }
+.tool-panel .tool-view > :is(.back-link, .tool-view-icon, .kicker, .tool-intro, h1, .timer-heading) { display: none; }
+.tool-panel .tool-view > :is(.work-notice, .temporary-note-notice, .url-shortener-notice) { margin-top: 0; }
+.tool-panel .work-notice summary { padding: .65rem .8rem; }
+.tool-panel .tool-view > :is(.test-tabs,.json-toolbar,.json-layout,.qr-layout,.temporary-note-editor,.url-shortener-form) { margin-top: .7rem; }
+.tool-panel .tool-view :is(.json-toolbar, .test-form, .temporary-note-editor, .qr-controls, .qr-output, .sms-form) { padding: .8rem; }
+.tool-panel .json-toolbar { gap: .5rem .8rem; }
+.tool-panel .json-toolbar select { display: inline-block; margin: 0 0 0 .4rem; }
+.tool-panel :is(#json-input, .json-output) { min-height: clamp(130px, 38vh, 380px); }
+.tool-panel .temporary-note-editor textarea { min-height: clamp(100px, 28vh, 200px); }
+.tool-panel .temporary-note-list { margin-top: 1.2rem; }
+.tool-panel .temporary-note-notice { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.tool-panel .temporary-note-notice div { padding: .7rem; gap: .15rem; }
+.tool-panel .timer-display { padding: .65rem 0; }
+.tool-panel .timer-dial { width: min(85%, max(156px, 40vh), 280px); }
+.tool-panel :is(.timer-options,.timer-controls) { column-gap: .7rem; }
+.tool-panel .sms-config, .tool-panel .test-form, .tool-panel .test-form label { min-width: 0; }
+.tool-panel :is(.test-form,.sms-config,.temporary-note-editor,.url-shortener-form) :is(input, textarea, select) { min-width: 0; }
+@media (min-width: 500px) and (max-height: 520px) {
+  .tool-panel .timer-console { grid-template-columns: .83fr 1.17fr; }
+  .tool-panel .timer-controls { padding: .65rem; border-left: 1px solid var(--line); }
+  .tool-panel .timer-actions { margin-top: .65rem; }
+  .tool-panel .timer-shortcut { display: none; }
+  .tool-panel .timer-dial { width: min(93%, 65vh, 240px); }
+}
+@media (max-width: 395px) {
+  .tool-panel .temporary-note-notice, .tool-panel .test-form { grid-template-columns: minmax(0,1fr); }
+  .tool-panel .timer-controls { padding: .5rem; }
+  .tool-panel .timer-adjust button { font-size: .82rem; }
+  .tool-panel .test-form fieldset { min-width: 0; }
+  .tool-panel .json-panel-head { flex-wrap: wrap; }
+}

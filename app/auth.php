@@ -132,12 +132,21 @@ function rossi_record_probe(string $path, int $now, string $requestTarget): ?arr
     return $written === false ? null : $state;
 }
 
+function rossi_page_policy(string $nonce, string $view = 'page', bool $allowForms = true): void
+{
+    // Only authenticated tool panels can be embedded, and only by this origin.
+    $ancestors = $view === 'panel' ? "'self'" : "'none'";
+    $frames = $view === 'split' ? "'self' https:" : "'none'";
+    $forms = $allowForms ? "'self'" : "'none'";
+    header("Content-Security-Policy: default-src 'self'; style-src 'self' 'nonce-{$nonce}'; img-src 'self' data: blob:; form-action {$forms}; frame-src {$frames}; frame-ancestors {$ancestors}; base-uri 'none'");
+    header('X-Frame-Options: ' . ($view === 'panel' ? 'SAMEORIGIN' : 'DENY'));
+}
+
 function rossi_auth_gate(): array
 {
     $nonce = bin2hex(random_bytes(16));
-    header("Content-Security-Policy: default-src 'self'; style-src 'self' 'nonce-{$nonce}'; img-src 'self' data: blob:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    rossi_page_policy($nonce);
     header('X-Content-Type-Options: nosniff');
-    header('X-Frame-Options: DENY');
     header('Referrer-Policy: no-referrer');
     header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
     header('Cache-Control: no-store, private');

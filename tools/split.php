@@ -1,0 +1,146 @@
+<?php
+declare(strict_types=1);
+?>
+<main class="split-view" id="split-view">
+  <header class="split-header">
+    <a class="brand" href="/">ROSSI<span>•</span>TOOLS</a>
+    <h1>화면 분할</h1>
+    <div class="phase-strip">
+      <div id="phase-tabs" role="tablist" aria-label="작업 탭"></div>
+      <button id="phase-add" type="button" title="새 탭 추가" aria-label="새 탭 추가">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
+    <a href="/" class="split-home">대시보드</a>
+    <form class="logout-form" method="post" action="/">
+      <input type="hidden" name="action" value="logout">
+      <input type="hidden" name="csrf" value="<?= e((string) $auth['csrf']) ?>">
+      <button type="submit">로그아웃</button>
+    </form>
+  </header>
+
+  <div class="split-toolbar">
+    <button type="button" id="toggle-sources" aria-controls="split-sources" aria-expanded="true" title="사이트와 도구 목록">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></svg>
+      목록
+    </button>
+    <button type="button" id="phase-edit" title="탭 이름 변경, 복제 또는 삭제">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4 4M4 20l4-1L21 6l-4-4L4 15Z"/></svg>
+      탭 편집
+    </button>
+    <div class="split-count" role="group" aria-label="화면 개수">
+      <button type="button" data-count="2" aria-label="2분할">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M12 3v18"/></svg>
+        2<span>분할</span>
+      </button>
+      <button type="button" data-count="3" aria-label="3분할">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M12 3v18m0-9h10"/></svg>
+        3<span>분할</span>
+      </button>
+      <button type="button" data-count="4" aria-label="4분할">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M12 3v18M2 12h20"/></svg>
+        4<span>분할</span>
+      </button>
+    </div>
+    <button type="button" id="split-rotate" aria-label="분할 방향 전환" title="좌우·상하 전환">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9a8.5 8.5 0 0 1 15-2l1 2m-5 0h5V4M20 15A8.5 8.5 0 0 1 5 17l-1-2m5 0H4v5"/></svg>
+      <span>방향 전환</span>
+    </button>
+    <button type="button" id="split-even" aria-label="분할 비율 초기화" title="분할 비율 초기화">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h6m-3-3-3 3 3 3m9-3h6m-3-3 3 3-3 3"/></svg>
+      <span>균등 분할</span>
+    </button>
+  </div>
+
+  <div class="split-body">
+    <button type="button" class="source-shade" aria-label="목록 닫기" tabindex="-1"></button>
+    <aside class="split-sources" id="split-sources" aria-label="화면에 추가할 항목">
+      <div class="sources-heading">
+        <strong id="source-target" aria-live="polite"></strong>
+        <button type="button" id="close-sources" aria-label="목록 접기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>
+        </button>
+      </div>
+      <input id="source-search" type="search" aria-label="사이트와 도구 검색" placeholder="사이트와 도구 검색" autocomplete="off">
+      <div class="source-groups">
+        <section class="site-group">
+          <div class="source-caption">
+            <h2>업무 사이트</h2>
+            <a href="/#work-links" target="_blank" rel="noopener noreferrer" title="대시보드에서 업무 링크 관리">링크 관리 ↗</a>
+          </div>
+          <select id="source-filter" aria-label="업무 링크 필터" hidden></select>
+          <div id="site-list" class="source-list"></div>
+          <p id="site-empty"></p>
+        </section>
+        <section>
+          <div class="source-caption"><h2>도구</h2></div>
+          <div id="tool-list" class="source-list">
+            <?php foreach ($tools as $slug => $tool): ?>
+              <button type="button" draggable="true" data-source="tool:<?= e($slug) ?>" data-path="<?= e($tool['path']) ?>">
+                <span class="tool-symbol" aria-hidden="true"><?= e(['qr' => 'QR', 'url-shortener' => '↗', 'sms' => '✉', 'test-data' => '01', 'json' => '{}', 'temporary-note' => '✎', 'timer' => '◷'][$slug] ?? '＋') ?></span>
+                <span class="source-name"><?= e($tool['name']) ?></span>
+              </button>
+            <?php endforeach; ?>
+          </div>
+          <p id="tool-empty" hidden>검색 결과가 없습니다.</p>
+        </section>
+      </div>
+      <p class="source-hint">항목을 클릭하거나 원하는 칸으로 끌어 놓으세요.</p>
+    </aside>
+    <div id="split-boards"></div>
+  </div>
+
+  <footer class="split-footer">
+    <nav class="pane-jumps" aria-label="화면으로 이동">
+      <?php for ($i = 1; $i <= 4; $i++): ?>
+        <button type="button" aria-label="<?= $i ?>번 화면으로 이동"><?= $i ?></button>
+      <?php endfor; ?>
+    </nav>
+    <span id="split-status" role="status"></span>
+    <span id="save-status" role="status"></span>
+    <button type="button" id="save-this-window" hidden>이 창 저장</button>
+  </footer>
+  <noscript>화면 분할을 사용하려면 JavaScript를 켜 주세요.</noscript>
+
+  <dialog id="phase-dialog" aria-labelledby="phase-heading">
+    <form id="phase-form">
+      <h2 id="phase-heading"></h2>
+      <label for="phase-name">탭 이름</label>
+      <input id="phase-name" name="name" maxlength="30" required placeholder="예) cbt 2차" autocomplete="off">
+      <p>탭마다 사이트와 도구, 필터, 분할 개수와 비율을 이 브라우저에 저장합니다. 새로고침하면 작성 중인 내용은 사라질 수 있습니다. 같은 사이트의 로그인은 탭 간에 공유됩니다.</p>
+      <div class="phase-buttons">
+        <button type="button" id="phase-delete">삭제</button>
+        <button type="button" id="phase-copy">복제</button>
+        <button type="button" id="phase-cancel">취소</button>
+        <button type="submit" id="phase-save">저장</button>
+      </div>
+    </form>
+  </dialog>
+</main>
+
+<template id="pane-template">
+  <section class="split-pane">
+    <header class="pane-bar">
+      <button type="button" class="pane-pick" title="이 칸에 열 항목 선택">
+        <span class="pane-index"></span>
+        <span class="pane-name"></span>
+        <small class="pane-host"></small>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <button type="button" class="pane-window" title="이 칸 위치에 별도 창으로 열기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18"/></svg>
+        새 창
+      </button>
+      <a class="pane-link" title="새 탭에서 열기" aria-label="새 탭에서 열기" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H4v15h15v-6M11 13 21 3m-8 0h8v8"/></svg>
+      </a>
+      <button type="button" class="pane-zoom" title="크게 보기" aria-label="크게 보기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
+      </button>
+      <button type="button" class="pane-clear" title="이 칸 비우기" aria-label="이 칸 비우기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+    </header>
+    <div class="pane-body"></div>
+  </section>
+</template>

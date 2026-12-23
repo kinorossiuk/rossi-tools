@@ -19,7 +19,7 @@ let browser;
 
 function serve() {
   for (const file of ['index.php', 'app/auth.php', 'app/private-dir.php', 'app/tools.php',
-    'static/work-links.js', 'tools/timer.php', 'static/timer.css', 'static/timer.js']) {
+    'static/work-link-store.js', 'static/work-links.js', 'tools/timer.php', 'static/timer.css', 'static/timer.js']) {
     const dest = path.join(docroot, file);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(repo, file), dest);

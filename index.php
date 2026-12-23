@@ -7,17 +7,31 @@ $auth = rossi_auth_gate();
 $status = (string) ($auth['status'] ?? 'setup');
 $nonce = htmlspecialchars((string) ($auth['nonce'] ?? ''), ENT_QUOTES, 'UTF-8');
 $tools = require __DIR__ . '/app/tools.php';
-$workLinksJsVersion = (string) (filemtime(__DIR__ . '/static/work-links.js') ?: '1');
 $requestedTool = trim((string) ($_GET['tool'] ?? ''));
 $currentTool = $requestedTool !== '' && isset($tools[$requestedTool]) ? $requestedTool : '';
+$isSplit = $status === 'authenticated' && $requestedTool === 'split';
+$isPanel = $status === 'authenticated' && $currentTool !== '' && ($_GET['panel'] ?? '') === '1';
 
-if ($status === 'authenticated' && $requestedTool !== '' && $currentTool === '') {
+if ($isSplit || $isPanel) {
+    // Only SMS needs native form posts inside a panel. Other tools handle input in JS.
+    rossi_page_policy($auth['nonce'], $isSplit ? 'split' : 'panel', !$isPanel || $currentTool === 'sms');
+} elseif ($status === 'authenticated' && $requestedTool !== '' && $currentTool === '') {
     http_response_code(404);
 }
 
 function e(string $value): string
 {
     return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+}
+
+function asset(string $file): string
+{
+    return '/static/' . $file . '?v=' . (filemtime(__DIR__ . '/static/' . $file) ?: '1');
+}
+
+$pageTitle = $status === 'authenticated' ? 'ROSSI TOOLS' : 'Access · ROSSI TOOLS';
+if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
+    $pageTitle = ($isSplit ? '화면 분할' : $tools[$currentTool]['name']) . ' · ROSSI TOOLS';
 }
 ?>
 <!doctype html>
@@ -26,7 +40,7 @@ function e(string $value): string
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title><?= $status === 'authenticated' ? ($currentTool !== '' ? e($tools[$currentTool]['name']) . ' · ROSSI TOOLS' : 'ROSSI TOOLS') : 'Access · ROSSI TOOLS' ?></title>
+  <title><?= e($pageTitle) ?></title>
   <style nonce="<?= $nonce ?>">
     :root { color-scheme:dark; --bg:#111310; --surface:#191c18; --surface-2:#20241f; --text:#f5f3eb; --muted:#a6aca1; --acid:#d7ff5f; --line:#363c33; --danger:#ff8c78; }
     * { box-sizing:border-box; }
@@ -41,6 +55,9 @@ function e(string $value): string
     .global-nav { display:flex; align-items:center; gap:.3rem; margin-left:auto; }
     .global-nav a { border:1px solid transparent; color:var(--muted); padding:.55rem .65rem; text-decoration:none; font:.7rem ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.04em; }
     .global-nav a:hover,.global-nav a[aria-current="page"] { border-color:var(--line); color:var(--acid); background:var(--surface); }
+    .split-link { display:flex; align-items:center; gap:.4rem; color:var(--acid); border:1px solid var(--line); padding:.62rem .75rem; font-size:.8rem; font-weight:750; text-decoration:none; white-space:nowrap; }
+    .split-link:hover,.split-link:focus-visible { background:var(--surface-2); border-color:var(--acid); }
+    .split-link svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; }
     .logout-form { margin:0; }
     .ghost { margin:0; border:1px solid var(--line); background:transparent; color:var(--muted); padding:.65rem .85rem; cursor:pointer; }
     .hero { padding:clamp(4rem,9vw,8rem) 0 4rem; display:grid; grid-template-columns:1fr auto; align-items:end; gap:2rem; }
@@ -68,7 +85,8 @@ function e(string $value): string
     .work-link-favorite { min-width:1.65rem; font-size:1.15rem; line-height:1; }
     .work-link-favorite[aria-pressed="true"],.work-link-favorite:hover,.work-link-edit:hover { color:var(--acid); }
     .work-link-edit { font-size:.72rem; }
-    .work-link-open { margin-top:auto; display:flex; align-items:center; justify-content:space-between; border:0; background:var(--acid); color:#10120f; padding:.7rem .8rem; text-decoration:none; font-size:.76rem; font-weight:800; }
+    .work-link-open-row { margin-top:auto; display:flex; flex-wrap:wrap; gap:.5rem; }
+    .work-link-open { flex:1; display:flex; align-items:center; justify-content:space-between; gap:.4rem; border:0; background:var(--acid); color:#10120f; padding:.7rem .8rem; white-space:nowrap; text-decoration:none; font-size:.76rem; font-weight:800; }
     .work-link-empty { grid-column:1/-1; padding:1.4rem; border:1px dashed var(--line); color:var(--muted); font-size:.82rem; line-height:1.6; }
     .link-dialog { width:min(92vw,520px); border:1px solid var(--line); background:var(--surface); color:var(--text); padding:0; }
     .link-dialog::backdrop { background:rgba(0,0,0,.72); }
@@ -119,13 +137,22 @@ function e(string $value): string
     .tool-intro { max-width:38rem; color:var(--muted); font-size:1rem; line-height:1.7; }
     .coming-soon { display:inline-block; margin-top:2rem; padding:.75rem 1rem; border:1px solid var(--line); color:var(--muted); font:.72rem ui-monospace,SFMono-Regular,Menlo,monospace; }
     .not-found { padding:8rem 0; }
-    @media (max-width:760px) { .hero { grid-template-columns:1fr; } .tool-count { width:max-content; } .tool-grid,.work-link-grid { grid-template-columns:1fr; } .tool-card { min-height:230px; } .topbar { min-height:70px; gap:.45rem; } .global-nav { order:3; width:100%; margin:0; overflow-x:auto; padding-bottom:.65rem; } .global-nav a { flex:0 0 auto; } }
+    @media (max-width:940px) { .topbar { min-height:70px; gap:.45rem; flex-wrap:wrap; padding-top:.4rem; } .topbar .split-link { margin-left:auto; } .topbar .logout-form { margin-left:0; } .global-nav { order:3; width:100%; margin:0; overflow-x:auto; padding-bottom:.65rem; } .global-nav a { flex:0 0 auto; } }
+    @media (max-width:760px) { .hero { grid-template-columns:1fr; } .tool-count { width:max-content; } .tool-grid,.work-link-grid { grid-template-columns:1fr; } .tool-card { min-height:230px; } .topbar .split-link { padding:.55rem; } .topbar .logout-form .ghost { padding:.55rem .65rem; font-size:.85rem; } }
+    @media (max-width:380px), (max-width:800px) and (max-height:530px) { .topbar .split-link span { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; } }
+    @media (min-width:560px) and (max-width:640px) and (max-height:530px) { .shell .topbar .brand { font-size:.95rem; } .shell .topbar .split-link { padding:.4rem; } .shell .topbar .logout-form .ghost { padding:.55rem .4rem; font-size:.77rem; } }
     @media (max-width:520px) { .work-links .section-head { align-items:flex-start; flex-direction:column; gap:1rem; } .work-links .section-actions { flex-wrap:wrap; } }
   </style>
+  <?php if ($isSplit || $isPanel): ?>
+    <link rel="stylesheet" href="<?= e(asset($isSplit ? 'split.css' : 'panel.css')) ?>">
+  <?php endif; ?>
 </head>
-<body class="<?= $status === 'authenticated' ? '' : 'access-page' ?>">
-<?php if ($status === 'authenticated'): ?>
+<body class="<?= $status !== 'authenticated' ? 'access-page' : ($isPanel ? 'tool-panel' : '') ?>">
+<?php if ($isSplit): ?>
+  <?php require __DIR__ . '/tools/split.php'; ?>
+<?php elseif ($status === 'authenticated'): ?>
   <div class="shell">
+    <?php if (!$isPanel): ?>
     <header class="topbar">
       <a class="brand" href="/">ROSSI<span>•</span>TOOLS</a>
       <nav class="global-nav" aria-label="도구 바로가기">
@@ -137,12 +164,17 @@ function e(string $value): string
         <a href="/tools/temporary-note/"<?= $currentTool === 'temporary-note' ? ' aria-current="page"' : '' ?>>Memo</a>
         <a href="/tools/timer/"<?= $currentTool === 'timer' ? ' aria-current="page"' : '' ?>>Timer</a>
       </nav>
+      <a class="split-link" href="/tools/split/<?= $currentTool !== '' ? '#tool=' . e($currentTool) : '' ?>" title="화면 분할"<?= $currentTool !== '' ? ' target="_blank" rel="noopener noreferrer"' : '' ?>>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M12 3v18m0-9h10"/></svg>
+        <span>화면 분할</span>
+      </a>
       <form class="logout-form" method="post" action="/">
         <input type="hidden" name="action" value="logout">
         <input type="hidden" name="csrf" value="<?= e((string) $auth['csrf']) ?>">
         <button class="ghost" type="submit">로그아웃</button>
       </form>
     </header>
+    <?php endif; ?>
 
     <?php if ($requestedTool !== '' && $currentTool === ''): ?>
       <section class="not-found"><p class="kicker">404 / NOT FOUND</p><h1>도구를 찾을 수 없습니다.</h1><a class="back-link" href="/">← 대시보드로</a></section>
@@ -158,7 +190,7 @@ function e(string $value): string
         <div class="tool-count"><strong><?= count($tools) ?></strong>TOOLS AVAILABLE</div>
       </section>
 
-      <section class="work-links" aria-labelledby="work-links-title">
+      <section class="work-links" id="work-links" aria-labelledby="work-links-title">
         <div class="section-head">
           <div><h2 id="work-links-title">업무 도구</h2><span id="work-link-summary">현재 브라우저에만 저장됩니다</span></div>
           <div class="section-actions">
@@ -252,8 +284,9 @@ function e(string $value): string
     <?php endif; ?>
   </main>
 <?php endif; ?>
-<?php if ($status === 'authenticated' && $currentTool === '' && $requestedTool === ''): ?>
-  <script src="/static/work-links.js?v=<?= e($workLinksJsVersion) ?>" defer></script>
+<?php if ($status === 'authenticated' && ($isSplit || $requestedTool === '')): ?>
+  <script src="<?= e(asset('work-link-store.js')) ?>" defer></script>
+  <script src="<?= e(asset($isSplit ? 'split.js' : 'work-links.js')) ?>" defer></script>
 <?php endif; ?>
 </body>
 </html>

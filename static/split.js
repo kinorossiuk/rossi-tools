@@ -1,0 +1,615 @@
+(() => {
+  'use strict';
+
+  const root = document.getElementById('split-view');
+  if (!root) return;
+  const byId = id => document.getElementById(id);
+  const store = window.RossiWorkLinks;
+  const storageKey = 'rossi-tools-split-v1';
+  const defaultPhases = ['sandbox', 'cbt', '리글'];
+  const tabs = byId('phase-tabs');
+  const boards = byId('split-boards');
+  const sources = new Map();
+  const search = byId('source-search');
+  const filter = byId('source-filter');
+  const sidebar = byId('split-sources');
+  const narrow = matchMedia('(max-width: 840px)');
+  const mobile = matchMedia('(max-width: 680px)');
+  const jumps = root.querySelectorAll('.pane-jumps button');
+  const dialog = byId('phase-dialog');
+  const nameField = byId('phase-name');
+  const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
+  const ratio = n => Number.isFinite(n) ? clamp(n, 20, 80) : 50;
+  const cleanName = name => typeof name === 'string' ? store.cleanName(name, 30) : '';
+  let selected = 0;
+  let zoom = null;
+  let board;
+  let drag = null;
+  let savedLayout = null;
+
+  // Keep link URLs in the existing link store. Never turn saved tab text into a URL.
+  for (const button of byId('tool-list').children) {
+    const key = button.dataset.source;
+    sources.set(key, { key, tool: true, name: button.querySelector('.source-name').textContent, url: button.dataset.path });
+  }
+
+  function filterList() {
+    const term = search.value.trim().toLocaleLowerCase();
+    for (const kind of ['site', 'tool']) {
+      let count = 0;
+      for (const button of byId(kind + '-list').children) {
+        const item = sources.get(button.dataset.source);
+        const matches = (item.name + ' ' + (item.host || '')).toLocaleLowerCase().includes(term);
+        button.hidden = !matches || (!item.tool && filter.value && item.filterId !== filter.value);
+        if (!button.hidden) count++;
+      }
+      byId(kind + '-empty').hidden = count !== 0;
+    }
+  }
+
+  function readLinks() {
+    const { links, filters } = store.readState();
+    const previous = filter.value;
+    filter.replaceChildren(new Option('모든 필터', ''));
+    for (const entry of filters) filter.add(new Option(entry.name, entry.id));
+    if (filters.some(entry => entry.id === previous)) filter.value = previous;
+    filter.hidden = filters.length === 0;
+    for (const [key, item] of sources) if (!item.tool) sources.delete(key);
+    const list = byId('site-list');
+    list.replaceChildren();
+    for (const link of links.sort((a, b) => Number(b.favorite) - Number(a.favorite))) {
+      const url = new URL(link.url);
+      const key = 'link:' + link.id;
+      if (sources.has(key) || url.username || url.password) continue;
+      sources.set(key, { key, name: link.name, host: url.host, url: link.url, filterId: link.filterId });
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.source = key;
+      button.draggable = true;
+      button.title = link.name + ' · ' + url.host;
+      const name = document.createElement('span');
+      name.className = 'source-name';
+      name.textContent = (link.favorite ? '★ ' : '') + link.name;
+      const host = document.createElement('small');
+      host.textContent = url.host;
+      button.append(name, host);
+      list.append(button);
+    }
+    byId('site-empty').textContent = list.children.length ? '해당하는 사이트가 없습니다.' : '링크 관리에서 업무 사이트를 등록하세요.';
+    filterList();
+  }
+  readLinks();
+
+  function makeTab(data) {
+    return {
+      name: cleanName(data.name),
+      filterId: Array.from(filter.options).some(option => option.value === data.filterId) ? data.filterId : '',
+      count: [2, 3, 4].includes(data.count) ? data.count : 2,
+      stacked: data.stacked === true,
+      x: ratio(data.x),
+      y: ratio(data.y),
+      slots: Array.from({ length: 4 }, (_, i) => sources.has(data.slots?.[i]) ? data.slots[i] : null),
+    };
+  }
+
+  function load() {
+    try {
+      savedLayout = localStorage.getItem(storageKey);
+      const saved = JSON.parse(savedLayout);
+      if (Array.isArray(saved?.tabs) && saved.tabs.length && saved.tabs.every(tab => tab && cleanName(tab.name))) {
+        const active = Number.isInteger(saved.active) ? clamp(saved.active, 0, saved.tabs.length - 1) : 0;
+        return { active, tabs: saved.tabs.map(makeTab) };
+      }
+    } catch { /* A new layout also works in memory. */ }
+    // Only seed new workspaces. Saved names, filters and deletions take precedence.
+    const initial = defaultPhases.map(name => {
+      const matching = Array.from(filter.options).find(option => option.text.toLowerCase() === name);
+      return makeTab({ name, filterId: matching?.value });
+    });
+    return { active: 0, tabs: initial };
+  }
+  const state = load();
+  const current = () => state.tabs[state.active];
+  const visible = () => current().slots.slice(0, current().count);
+
+  // A second browser window can start from a dashboard shortcut. Don't let an
+  // older copy of the layout silently undo its changes or revive deleted tabs.
+  function save(overwrite = false) {
+    const status = byId('save-status');
+    const replace = byId('save-this-window');
+    replace.hidden = true;
+    try {
+      const latest = localStorage.getItem(storageKey);
+      const value = JSON.stringify(state);
+      if (!overwrite && latest !== savedLayout && latest !== value) {
+        status.textContent = '다른 창에서 설정이 변경되어 자동 저장을 멈췄습니다.';
+        status.classList.add('error');
+        replace.hidden = false;
+        return;
+      }
+      if (latest !== value) localStorage.setItem(storageKey, value);
+      savedLayout = value;
+      status.textContent = '분할 설정 자동 저장';
+      status.classList.remove('error');
+    } catch {
+      status.textContent = '저장 공간을 사용할 수 없어 변경 내용이 유지되지 않습니다.';
+      status.classList.add('error');
+    }
+  }
+  byId('save-this-window').addEventListener('click', () => {
+    if (confirm('다른 창에서 저장한 탭과 분할 설정을 이 창의 설정으로 덮어쓸까요?')) save(true);
+  });
+
+  function toggleSources(open, focus = true) {
+    root.classList.toggle('show-sources', open);
+    byId('toggle-sources').setAttribute('aria-expanded', String(open));
+    boards.inert = open && narrow.matches;
+    if (open && focus) search.focus({ preventScroll: true });
+  }
+
+  // Position each new window independently. Browsers may choose to open a tab instead.
+  function openWindow(pane) {
+    const item = sources.get(current().slots[Number(pane.dataset.slot)]);
+    const bounds = pane.querySelector('.pane-body').getBoundingClientRect();
+    const edge = Math.max(0, (window.outerWidth - innerWidth) / 2);
+    const left = Math.round(screenX + edge + bounds.left);
+    const top = Math.round(screenY + Math.max(0, outerHeight - innerHeight - edge) + bounds.top);
+    const width = Math.round(bounds.width);
+    const height = Math.max(180, Math.round(bounds.height) - 42);
+    window.open(item.url, '_blank', ['popup', 'noopener', 'noreferrer',
+      'left=' + left, 'top=' + top, 'width=' + width, 'height=' + height].join(','));
+    byId('split-status').textContent = '창이 열리지 않으면 팝업 권한을 확인하거나 새 탭 버튼을 사용하세요.';
+  }
+
+  function showMessage(body, text) {
+    const p = document.createElement('p');
+    p.className = 'pane-message';
+    p.textContent = text;
+    body.replaceChildren(p);
+  }
+
+  // Preserve each live frame when resizing, rearranging, renaming or switching tabs.
+  const loaded = new WeakMap();
+  function setContent(pane, item) {
+    const previous = loaded.get(pane);
+    if (previous === item) return;
+    loaded.set(pane, item);
+    const body = pane.querySelector('.pane-body');
+    const pick = pane.querySelector('.pane-pick');
+    pick.draggable = !!item;
+    pick.title = item ? item.name + (item.host ? ' · ' + item.host : '') + ' · 클릭해서 변경, 끌어서 위치 교환' : '이 칸에 열 항목 선택';
+    pane.querySelector('.pane-name').textContent = item?.name || '화면 선택';
+    pane.querySelector('.pane-host').textContent = item?.host || '';
+    pane.querySelector('.pane-link').hidden = !item;
+    pane.querySelector('.pane-window').hidden = !item;
+    pane.querySelector('.pane-clear').hidden = !item;
+    pane.querySelector('.pane-zoom').hidden = !item;
+    if (!item) {
+      pane.querySelector('.pane-link').removeAttribute('href');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'pane-empty';
+      button.textContent = '사이트 또는 도구 선택';
+      body.replaceChildren(button);
+      return;
+    }
+    pane.querySelector('.pane-link').href = item.url;
+    if (previous?.url === item.url) {
+      const frame = body.querySelector('iframe');
+      if (frame) frame.title = item.name;
+      return;
+    }
+    const frame = document.createElement('iframe');
+    frame.title = item.name;
+    frame.referrerPolicy = 'no-referrer';
+    if (item.tool) {
+      // Keep forms unavailable until deferred scripts have bound their submit handlers.
+      frame.inert = true;
+      frame.setAttribute('aria-busy', 'true');
+      frame.src = item.url + '?panel=1';
+      frame.addEventListener('load', () => {
+        if (frame.parentElement !== body || frame.contentDocument?.URL === 'about:blank') return;
+        if (!frame.contentDocument?.body?.classList.contains('tool-panel')) {
+          showMessage(body, '도구를 열 수 없습니다. 새 탭에서 로그인 상태를 확인하고 다시 열어 주세요.');
+          return;
+        }
+        frame.inert = false;
+        frame.removeAttribute('aria-busy');
+      });
+    } else {
+      const url = new URL(item.url);
+      if (url.protocol !== 'https:' || url.origin === location.origin) {
+        showMessage(body, '이 주소는 새 창이나 새 탭에서 열어 주세요. 내부 도구는 목록의 도구에서 선택할 수 있습니다.');
+        return;
+      }
+      // A cross-origin load event cannot tell us whether framing was denied.
+      // Keep the window and tab actions available even when the browser shows an error.
+      frame.sandbox = 'allow-forms allow-scripts allow-same-origin allow-popups allow-downloads';
+      frame.src = item.url;
+    }
+    body.replaceChildren(frame);
+  }
+
+  function setRatio(axis, value) {
+    const percent = Math.round(ratio(value));
+    current()[axis] = percent;
+    board.style.setProperty('--' + axis, String(percent / 100));
+    board.querySelector('[data-axis="' + axis + '"]').setAttribute('aria-valuenow', percent);
+  }
+
+  function makeDivider(axis) {
+    const vertical = axis === 'x';
+    const grip = document.createElement('div');
+    grip.dataset.axis = axis;
+    grip.tabIndex = 0;
+    grip.setAttribute('role', 'separator');
+    grip.setAttribute('aria-label', vertical ? '좌우 크기 조절' : '상하 크기 조절');
+    grip.setAttribute('aria-orientation', vertical ? 'vertical' : 'horizontal');
+    grip.setAttribute('aria-valuemin', '20');
+    grip.setAttribute('aria-valuemax', '80');
+    grip.title = '끌어서 크기 조절 · 두 번 클릭하면 균등 분할';
+    grip.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      grip.setPointerCapture(event.pointerId);
+      board.classList.add('resizing');
+    });
+    grip.addEventListener('pointermove', event => {
+      if (!grip.hasPointerCapture(event.pointerId)) return;
+      const rect = board.getBoundingClientRect();
+      const offset = vertical ? event.clientX - rect.left : event.clientY - rect.top;
+      setRatio(axis, 100 * offset / (vertical ? rect.width : rect.height));
+    });
+    grip.addEventListener('lostpointercapture', () => {
+      board.classList.remove('resizing');
+      save();
+    });
+    grip.addEventListener('dblclick', () => { setRatio(axis, 50); save(); });
+    grip.addEventListener('keydown', event => {
+      const keys = vertical ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+      if (event.key === 'Home') setRatio(axis, 50);
+      else if (keys.includes(event.key)) setRatio(axis, current()[axis] + (event.key === keys[0] ? -5 : 5));
+      else return;
+      event.preventDefault();
+      save();
+    });
+    return grip;
+  }
+
+  function makeBoard() {
+    const grid = document.createElement('div');
+    grid.className = 'split-board';
+    grid.setAttribute('role', 'tabpanel');
+    grid.append(makeDivider('x'), makeDivider('y'));
+    for (let i = 0; i < 4; i++) {
+      const pane = byId('pane-template').content.firstElementChild.cloneNode(true);
+      pane.dataset.slot = i;
+      grid.append(pane);
+    }
+    return grid;
+  }
+
+  function selectSlot(index) {
+    selected = index;
+    byId('source-target').textContent = (selected + 1) + '번 화면에 열기';
+    for (const pane of board.querySelectorAll('.split-pane')) {
+      pane.classList.toggle('selected', Number(pane.dataset.slot) === selected);
+    }
+    jumps.forEach((button, i) => {
+      button.hidden = i >= current().count;
+      button.setAttribute('aria-current', String(i === selected));
+    });
+  }
+
+  function describeLayout() {
+    const hasSite = visible().some(key => key?.startsWith('link:'));
+    if (mobile.matches) {
+      byId('split-status').textContent = hasSite ? '사이트가 안 보이면 새 창을 누르세요.' : '번호를 눌러 화면으로 이동하세요.';
+    } else {
+      byId('split-status').textContent = hasSite
+        ? '사이트가 보이지 않거나 로그인이 안 되면 해당 칸의 새 창 버튼을 사용하세요.'
+        : '경계선을 끌어 크기를 조절하고, 화면 제목을 끌어 위치를 바꿀 수 있습니다.';
+    }
+  }
+
+  function layout() {
+    const tab = current();
+    board.dataset.count = tab.count;
+    board.classList.toggle('stacked', tab.stacked);
+    board.classList.toggle('zoomed', zoom !== null);
+    for (const button of root.querySelectorAll('button[data-count]')) {
+      button.setAttribute('aria-pressed', String(Number(button.dataset.count) === tab.count));
+    }
+    byId('split-rotate').disabled = tab.count === 4;
+    root.classList.toggle('stacked', tab.stacked && tab.count !== 4);
+    setRatio('x', tab.x);
+    setRatio('y', tab.y);
+    for (const pane of board.querySelectorAll('.split-pane')) {
+      const i = Number(pane.dataset.slot);
+      pane.hidden = i >= tab.count || (zoom !== null && zoom !== i);
+      if (pane.hidden) continue;
+      pane.setAttribute('aria-label', (i + 1) + '번 화면');
+      pane.querySelector('.pane-index').textContent = i + 1;
+      const button = pane.querySelector('.pane-zoom');
+      button.title = zoom === null ? '크게 보기' : '분할로 돌아가기';
+      button.setAttribute('aria-label', button.title);
+      setContent(pane, sources.get(tab.slots[i]) || null);
+    }
+    selectSlot(Math.min(selected, tab.count - 1));
+    describeLayout();
+    save();
+  }
+
+  function assign(index, key) {
+    const old = sources.get(current().slots[index]);
+    if (old && old.key !== key && !confirm('“' + old.name + '” 화면을 ' + (key ? '바꿀까요?' : '비울까요?') + ' 저장하지 않은 입력은 사라집니다.')) return;
+    current().slots[index] = key;
+    if (!key) zoom = null;
+    const next = visible().indexOf(null);
+    selected = key && zoom === null && next >= 0 ? next : index;
+    layout();
+    if (narrow.matches) toggleSources(false);
+  }
+
+  function swapPanes(a, b) {
+    const i = Number(a.dataset.slot);
+    const j = Number(b.dataset.slot);
+    const slots = current().slots;
+    [slots[i], slots[j]] = [slots[j], slots[i]];
+    // Moving an iframe in the DOM would reload it. Move only its grid position.
+    a.dataset.slot = j;
+    b.dataset.slot = i;
+    selected = j;
+    layout();
+  }
+
+  function renderTabs() {
+    tabs.replaceChildren();
+    state.tabs.forEach((tab, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.id = 'phase-' + i;
+      button.textContent = tab.name;
+      button.title = tab.name + ' · 두 번 클릭해서 편집';
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-selected', String(i === state.active));
+      button.tabIndex = i === state.active ? 0 : -1;
+      button.addEventListener('click', () => {
+        if (state.active !== i) activate(i);
+      });
+      const grid = grids.get(tab);
+      if (grid) {
+        grid.id = 'board-' + i;
+        grid.setAttribute('aria-labelledby', button.id);
+        button.setAttribute('aria-controls', grid.id);
+      }
+      tabs.append(button);
+    });
+    const active = tabs.children[state.active];
+    active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    document.title = current().name + ' · 화면 분할 · ROSSI TOOLS';
+  }
+
+  // Only mount a tab on first use. Hidden tabs retain their browsing contexts.
+  const grids = new Map();
+  function activate(index) {
+    if (board) board.hidden = true;
+    state.active = index;
+    zoom = null;
+    const tab = current();
+    if (!grids.has(tab)) {
+      const grid = makeBoard();
+      grids.set(tab, grid);
+      boards.append(grid);
+    }
+    board = grids.get(tab);
+    board.hidden = false;
+    search.value = '';
+    filter.value = tab.filterId;
+    filterList();
+    selected = Math.max(0, visible().indexOf(null));
+    renderTabs();
+    layout();
+  }
+
+  function editPhase(mode) {
+    dialog.dataset.mode = mode;
+    const edit = mode === 'edit';
+    byId('phase-heading').textContent = edit ? '탭 편집' : mode === 'copy' ? '탭 복제' : '새 탭 추가';
+    nameField.value = edit ? current().name : mode === 'copy' ? current().name.slice(0, 26) + ' 복사본' : '';
+    nameField.setCustomValidity('');
+    byId('phase-delete').hidden = !edit;
+    byId('phase-delete').disabled = state.tabs.length < 2;
+    byId('phase-copy').hidden = !edit;
+    byId('phase-save').textContent = edit ? '저장' : '추가';
+    if (!dialog.open) dialog.showModal();
+    nameField.select();
+  }
+
+  byId('phase-add').addEventListener('click', () => editPhase('add'));
+  byId('phase-edit').addEventListener('click', () => editPhase('edit'));
+  byId('phase-cancel').addEventListener('click', () => dialog.close());
+  byId('phase-copy').addEventListener('click', () => editPhase('copy'));
+  tabs.addEventListener('dblclick', event => {
+    if (event.target.closest('[role="tab"]')) editPhase('edit');
+  });
+  tabs.addEventListener('keydown', event => {
+    const length = state.tabs.length;
+    const positions = {
+      ArrowLeft: (state.active + length - 1) % length, ArrowRight: (state.active + 1) % length,
+      Home: 0, End: length - 1,
+    };
+    if (!Object.hasOwn(positions, event.key)) return;
+    event.preventDefault();
+    activate(positions[event.key]);
+    tabs.children[state.active].focus();
+  });
+  nameField.addEventListener('input', () => nameField.setCustomValidity(''));
+  byId('phase-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const name = cleanName(nameField.value);
+    const mode = dialog.dataset.mode;
+    if (!name || state.tabs.some(tab => tab.name === name && !(mode === 'edit' && tab === current()))) {
+      nameField.setCustomValidity(name ? '이미 사용 중인 탭 이름입니다.' : '탭 이름을 입력하세요.');
+      nameField.reportValidity();
+      return;
+    }
+    dialog.close();
+    if (mode === 'edit') {
+      current().name = name;
+      renderTabs();
+      save();
+    } else {
+      state.tabs.push(makeTab({ ...(mode === 'copy' ? current() : {}), name }));
+      activate(state.tabs.length - 1);
+    }
+  });
+  byId('phase-delete').addEventListener('click', () => {
+    if (state.tabs.length < 2 || !confirm('“' + current().name + '” 탭과 여기에 열린 화면을 모두 삭제할까요? 등록한 업무 링크는 남습니다.')) return;
+    dialog.close();
+    board.remove();
+    grids.delete(current());
+    state.tabs.splice(state.active, 1);
+    activate(Math.min(state.active, state.tabs.length - 1));
+  });
+
+  for (const button of root.querySelectorAll('button[data-count]')) {
+    button.addEventListener('click', () => {
+      const count = Number(button.dataset.count);
+      const hiding = visible().slice(count).some(Boolean);
+      current().count = count;
+      if (visible().includes(null)) selected = visible().indexOf(null);
+      zoom = null;
+      layout();
+      if (hiding) byId('split-status').textContent = '숨긴 칸은 분할 개수를 다시 늘리면 나타납니다.';
+    });
+  }
+  byId('split-rotate').addEventListener('click', () => {
+    current().stacked = !current().stacked;
+    zoom = null;
+    layout();
+  });
+  byId('split-even').addEventListener('click', () => {
+    current().x = current().y = 50;
+    zoom = null;
+    layout();
+  });
+  byId('toggle-sources').addEventListener('click', () => toggleSources(!root.classList.contains('show-sources')));
+  byId('close-sources').addEventListener('click', () => toggleSources(false));
+  root.querySelector('.source-shade').addEventListener('click', () => toggleSources(false));
+  narrow.addEventListener('change', () => toggleSources(!narrow.matches, false));
+  mobile.addEventListener('change', describeLayout);
+  jumps.forEach((button, i) => button.addEventListener('click', () => {
+    toggleSources(false);
+    selected = i;
+    if (zoom !== null) zoom = i;
+    layout();
+    board.querySelector('.selected').scrollIntoView({ block: 'start' });
+  }));
+  search.addEventListener('input', filterList);
+  filter.addEventListener('change', () => {
+    current().filterId = filter.value;
+    filterList();
+    save();
+  });
+  sidebar.addEventListener('click', event => {
+    const button = event.target.closest('[data-source]');
+    if (button) assign(selected, button.dataset.source);
+  });
+  boards.addEventListener('click', event => {
+    const pane = event.target.closest('.split-pane');
+    if (!pane) return;
+    const index = Number(pane.dataset.slot);
+    if (event.target.closest('.pane-pick, .pane-empty')) {
+      selectSlot(index);
+      toggleSources(true);
+    } else if (event.target.closest('.pane-window')) {
+      openWindow(pane);
+    } else if (event.target.closest('.pane-clear')) {
+      assign(index, null);
+    } else if (event.target.closest('.pane-zoom')) {
+      zoom = zoom === null ? index : null;
+      selected = index;
+      layout();
+    }
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || dialog.open) return;
+    if (narrow.matches && root.classList.contains('show-sources')) toggleSources(false);
+    else if (zoom !== null) { zoom = null; layout(); }
+  });
+
+  // Only accept drags originating in this workspace, never dropped URLs or HTML.
+  root.addEventListener('dragstart', event => {
+    const source = event.target.closest('[data-source]');
+    const handle = event.target.closest('.pane-pick');
+    if (!source && !handle) return;
+    drag = source ? { key: source.dataset.source } : { pane: handle.closest('.split-pane') };
+    event.dataTransfer.effectAllowed = source ? 'copy' : 'move';
+    event.dataTransfer.setData('application/x-rossi-split', '1');
+    root.classList.add('dragging');
+  });
+  boards.addEventListener('dragover', event => {
+    if (!drag) return;
+    const pane = event.target.closest('.split-pane');
+    event.preventDefault();
+    event.dataTransfer.dropEffect = drag.key ? 'copy' : 'move';
+    if (drag.target !== pane) {
+      drag.target?.classList.remove('drop-target');
+      drag.target = pane;
+      pane?.classList.add('drop-target');
+    }
+  });
+  function endDrag() {
+    drag?.target?.classList.remove('drop-target');
+    root.classList.remove('dragging');
+    drag = null;
+  }
+  root.addEventListener('dragend', endDrag);
+  boards.addEventListener('drop', event => {
+    if (!drag) return;
+    event.preventDefault();
+    const pane = event.target.closest('.split-pane');
+    const source = drag;
+    endDrag();
+    if (!pane) return;
+    if (source.key) assign(Number(pane.dataset.slot), source.key);
+    else swapPanes(source.pane, pane);
+  });
+
+  function refreshLinks() {
+    readLinks();
+    for (const tab of state.tabs) {
+      if (!Array.from(filter.options).some(option => option.value === tab.filterId)) tab.filterId = '';
+      tab.slots = tab.slots.map(key => sources.has(key) ? key : null);
+      const grid = grids.get(tab);
+      if (!grid) continue;
+      for (const pane of grid.querySelectorAll('.split-pane')) {
+        const old = loaded.get(pane);
+        if (old && !old.tool) setContent(pane, sources.get(old.key) || null);
+      }
+    }
+    if (zoom !== null && !current().slots[zoom]) zoom = null;
+    layout();
+  }
+  window.addEventListener('storage', event => {
+    if ([store.storageKey, store.legacyStorageKey, null].includes(event.key)) refreshLinks();
+  });
+  window.addEventListener('pageshow', event => { if (event.persisted) refreshLinks(); });
+
+  // Dashboard shortcuts can only target known entries, never a supplied URL.
+  const params = new URLSearchParams(location.hash.slice(1));
+  const key = params.has('link') ? 'link:' + params.get('link') : 'tool:' + params.get('tool');
+  if (sources.has(key) && !visible().includes(key)) {
+    if (!visible().includes(null)) {
+      const name = sources.get(key).name.slice(0, 24);
+      let candidate = name;
+      let n = 2;
+      while (state.tabs.some(tab => tab.name === candidate)) candidate = name + ' ' + n++;
+      state.active = state.tabs.push(makeTab({ name: candidate })) - 1;
+    }
+    current().slots[visible().indexOf(null)] = key;
+  }
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  toggleSources(!narrow.matches, false);
+  activate(state.active);
+})();

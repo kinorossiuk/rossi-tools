@@ -1,0 +1,498 @@
+// Isolated PHP login + local tools. All external admin pages are browser fixtures.
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const playwright = require('playwright');
+
+const engine = process.env.SPLIT_BROWSER || 'chromium';
+const repo = path.resolve(__dirname, '..');
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'rossi-split-'));
+const docroot = path.join(work, 'public');
+const password = randomBytes(20).toString('hex');
+const layoutKey = 'rossi-tools-split-v1';
+const linkKey = 'rossi-tools-work-links-v2';
+let server, browser, page;
+
+async function serve() {
+  for (const entry of ['index.php', 'short-links.php', 'app', 'tools', 'static']) {
+    fs.cpSync(path.join(repo, entry), path.join(docroot, entry), { recursive: true });
+  }
+  fs.writeFileSync(path.join(work, 'security.php'),
+    "<?php return ['password_hash' => password_hash('" + password + "', PASSWORD_DEFAULT)];");
+  fs.writeFileSync(path.join(work, 'router.php'), `<?php
+    $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+    if (!preg_match('~^/tools/([a-z0-9-]+)/?$~', $path, $matches)) return false;
+    $_GET['tool'] = $matches[1];
+    require __DIR__ . '/public/index.php';
+  `);
+  server = spawn(process.env.PHP_BIN || 'php', ['-S', '127.0.0.1:0', '-t', docroot, path.join(work, 'router.php')], {
+    env: { ...process.env, ROSSI_TOOLS_SECURITY_DIR: work },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.once('exit', code => reject(new Error('PHP exited with ' + code)));
+    server.stderr.on('data', data => {
+      const match = data.toString().match(/http:\/\/127\.0\.0\.1:\d+/);
+      if (match) resolve(match[0]);
+    });
+  });
+}
+
+async function shot(label) {
+  if (engine !== 'webkit' && process.env.SPLIT_SHOTS && page && !page.isClosed()) {
+    fs.mkdirSync(process.env.SPLIT_SHOTS, { recursive: true });
+    await page.screenshot({ caret: 'initial', path: path.join(process.env.SPLIT_SHOTS, engine + '-' + label + '.png') });
+  }
+}
+
+async function run() {
+  const base = await serve();
+  const split = base + '/tools/split/';
+  browser = await playwright[engine].launch(engine === 'chromium' ?
+    { executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome' } : {});
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR', timezoneId: 'Asia/Seoul' });
+  context.setDefaultTimeout(6000);
+  const remote = [];
+  const errors = [];
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin === base) return route.continue();
+    if (!['sandbox.example.test', 'cbt.example.test', 'deny.example.test', 'legacy.example.test'].includes(url.hostname)) {
+      errors.push('Unexpected request ' + url.hostname);
+      return route.abort();
+    }
+    remote.push(url.hostname);
+    if (route.request().headers().referer) errors.push('Referrer sent to ' + url.hostname);
+    return route.fulfill({
+      status: 200, contentType: 'text/html; charset=utf-8',
+      headers: url.hostname === 'deny.example.test' ?
+        { 'Content-Security-Policy': "frame-ancestors 'none'", 'X-Frame-Options': 'DENY' } : {},
+      body: `<!doctype html><html lang="ko"><title>테스트 어드민</title>
+        <style>body{margin:0;background:#f6f8fc;color:#1e2d42;font:15px system-ui}
+        header{padding:16px 24px;color:#fff;background:#304570}main{padding:8px 24px}
+        input,button{padding:10px 12px;border:1px solid #bcc7d8;border-radius:4px}
+        button{color:white;background:#304570;cursor:pointer}</style>
+        <header>모의 어드민 · ${url.hostname}</header><main>
+        <h2>업무 목록</h2><input id="query" aria-label="조회" placeholder="검색어">
+        <button id="login" onclick="this.textContent='로그인됨'">로그인</button></main></html>`,
+    });
+  });
+  page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', m => {
+    if (m.type() === 'error' && /Content Security Policy|Refused to/i.test(m.text()) && !/deny.example.test/.test(m.text())) errors.push(m.text());
+  });
+  const grid = page.locator('.split-board:visible');
+  const pane = i => grid.locator('[data-slot="' + i + '"]');
+  const frame = i => pane(i).frameLocator('iframe');
+  const choose = key => page.locator('[data-source="' + key + '"]').click();
+  const count = n => page.locator('button[data-count="' + n + '"]').click();
+  const stored = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), layoutKey);
+  const phase = name => page.getByRole('tab', { name, exact: true });
+  const nameTab = async name => {
+    await page.fill('#phase-name', name);
+    await page.click('#phase-save');
+    await phase(name).waitFor();
+  };
+  const login = await page.goto(base + '/tools/json/?panel=1');
+  assert.equal(login.headers()['x-frame-options'], 'DENY');
+  assert.match(login.headers()['content-security-policy'], /frame-ancestors 'none'/);
+  await page.fill('#password', password);
+  await page.locator('.access-main button').click();
+  await page.waitForSelector('.shell');
+  for (const [route, frames, ancestor] of [
+    ['/', "'none'", "'none'"], ['/tools/json/', "'none'", "'none'"],
+    ['/tools/nothing/?panel=1', "'none'", "'none'"],
+    ['/tools/split/?panel=1', "'self' https:", "'none'"], ['/tools/json/?panel=1', "'none'", "'self'"],
+    ['/tools/qr/?panel=1', "'none'", "'self'"], ['/tools/sms/?panel=1', "'none'", "'self'"],
+  ]) {
+    const response = await context.request.get(base + route);
+    const headers = response.headers();
+    assert.ok(headers['content-security-policy'].includes('frame-src ' + frames + '; frame-ancestors ' + ancestor + ';'));
+    assert.equal(headers['x-frame-options'], ancestor === "'self'" ? 'SAMEORIGIN' : 'DENY');
+    const formAction = ancestor === "'self'" && !route.includes('/sms/') ? "'none'" : "'self'";
+    assert.ok(headers['content-security-policy'].includes('form-action ' + formAction + ';'));
+  }
+  console.log(engine, 'authenticated panel, workspace, unknown route and login policies OK');
+
+  // Exercise real dashboard registration, not just prepared storage.
+  for (const [name, url] of [['sandbox 어드민', 'https://sandbox.example.test/board'], ['cbt 어드민', 'https://cbt.example.test/'],
+    ['표시 제한', 'https://deny.example.test/'], ['이전 시스템', 'http://legacy.example.test/']]) {
+    await page.click('#add-work-link');
+    await page.fill('#work-link-name', name);
+    await page.fill('#work-link-url', url);
+    await page.click('.link-save');
+  }
+  const admin = page.locator('.work-link-card').filter({ hasText: 'sandbox 어드민' });
+  assert.equal(await admin.locator('.work-link-open').getAttribute('href'), 'https://sandbox.example.test/board');
+  await shot('dashboard');
+  await admin.locator('.split-link').click();
+  await frame(0).locator('#login').press('Enter');
+  assert.equal(await frame(0).locator('#login').textContent(), '로그인됨');
+  await frame(0).locator('#query').fill('유지할 검색 조건');
+  await choose('tool:json');
+  await frame(1).locator('#json-input').fill('{"draft": 42}');
+  await frame(1).locator('#json-format').click();
+  assert.match(await frame(1).locator('#json-output').textContent(), /draft/);
+  assert.equal(await frame(1).locator('.topbar').count(), 0);
+  assert.deepEqual(remote, ['sandbox.example.test']);
+  const names = () => page.getByRole('tab').allTextContents();
+  const defaults = ['sandbox', 'cbt', '리글'];
+  assert.deepEqual(await names(), defaults);
+  assert.deepEqual((await stored()).tabs.map(tab => tab.count), [2, 2, 2]);
+  assert.equal(await phase('sandbox').getAttribute('aria-selected'), 'true');
+  await shot('two');
+  console.log(engine, 'dashboard shortcut and independent external and JSON interactions OK');
+
+  const checkDraft = async () => {
+    assert.equal(await frame(0).locator('#login').textContent(), '로그인됨');
+    assert.equal(await frame(0).locator('#query').inputValue(), '유지할 검색 조건');
+    assert.equal(await frame(1).locator('#json-input').inputValue(), '{"draft": 42}');
+  };
+  const box = i => pane(i).boundingBox();
+  const resize = async (axis, pixels) => {
+    const handle = grid.locator('[data-axis="' + axis + '"]');
+    const rect = await handle.boundingBox();
+    const x = rect.x + rect.width / 2;
+    const y = rect.y + rect.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + (axis === 'x' ? pixels : 0), y + (axis === 'y' ? pixels : 0), { steps: 6 });
+    await page.mouse.up();
+  };
+  const visiblePanes = () => grid.locator('.split-pane:visible').count();
+  assert.equal(await visiblePanes(), 2);
+  await page.click('#split-rotate');
+  assert.ok((await box(1)).y > (await box(0)).y);
+  await page.click('#split-rotate');
+  const initialWidth = (await box(0)).width;
+  await resize('x', 96);
+  assert.ok((await box(0)).width > initialWidth + 85);
+  await grid.locator('[data-axis=x]').press('ArrowLeft');
+  assert.ok((await box(0)).width < initialWidth + 55);
+  await page.click('#split-even');
+  assert.ok(Math.abs((await box(0)).width - initialWidth) < 2);
+  await count(3);
+  assert.equal(await visiblePanes(), 3);
+  await choose('tool:temporary-note');
+  await frame(2).locator('#temporary-note-input').fill('임시 작성 중');
+  assert.ok((await box(0)).height > 1.8 * (await box(1)).height);
+  await page.click('#split-rotate');
+  assert.ok((await box(0)).width > 1.8 * (await box(1)).width);
+  await shot('three');
+  await page.click('#split-rotate');
+  await count(4);
+  assert.equal(await visiblePanes(), 4);
+  await choose('tool:timer');
+  await frame(3).locator('#timer-minutes').fill('14');
+  assert.ok((await box(0)).x < (await box(1)).x && (await box(0)).y < (await box(2)).y);
+  await pane(2).locator('.pane-zoom').click();
+  assert.equal(await visiblePanes(), 1);
+  await pane(2).locator('.pane-zoom').click();
+  assert.equal(await visiblePanes(), 4);
+  await count(2);
+  await count(4);
+  await checkDraft();
+  assert.equal(await frame(2).locator('#temporary-note-input').inputValue(), '임시 작성 중');
+  assert.equal(Number(await frame(3).locator('#timer-minutes').inputValue()), 14);
+  await shot('four');
+  console.log(engine, '2–4 panes, orientation, resize, zoom and hidden drafts OK');
+
+  await phase('cbt').click();
+  assert.equal(await visiblePanes(), 2);
+  await page.fill('#source-search', 'cbt.example');
+  assert.equal(await page.locator('#site-list button:visible').count(), 1);
+  await page.locator('#site-list button:visible').click();
+  await frame(0).locator('#query').fill('cbt 환경');
+  await page.fill('#source-search', '');
+  await choose('tool:json');
+  await frame(1).locator('#json-input').fill('{"phase": "qa"}');
+  await grid.locator('[data-axis=x]').press('ArrowRight');
+  await phase('sandbox').click();
+  await checkDraft();
+  assert.equal(await visiblePanes(), 4);
+  await phase('sandbox').press('ArrowRight');
+  assert.equal(await frame(0).locator('#query').inputValue(), 'cbt 환경');
+  assert.equal(await frame(1).locator('#json-input').inputValue(), '{"phase": "qa"}');
+  assert.equal(await visiblePanes(), 2);
+  assert.deepEqual(remote, ['sandbox.example.test', 'cbt.example.test']);
+  await page.click('#phase-edit');
+  await page.click('#phase-copy');
+  await nameTab('cbt 임시');
+  await frame(0).locator('#query').waitFor();
+  assert.equal(await frame(1).locator('#json-input').inputValue(), '');
+  const copy = await stored();
+  assert.equal(copy.tabs[3].x, 55);
+  assert.deepEqual(copy.tabs[3].slots, copy.tabs[1].slots);
+  assert.doesNotMatch(JSON.stringify(copy), /https?:|example\.test|draft|임시 작성 중/);
+  await page.click('#phase-edit');
+  await page.fill('#phase-name', 'sandbox');
+  await page.click('#phase-save');
+  assert.equal(await page.locator('#phase-dialog').isVisible(), true);
+  page.once('dialog', d => d.accept());
+  await page.click('#phase-delete');
+  assert.deepEqual(await names(), defaults);
+  assert.equal((await stored()).active, 2);
+  assert.equal(await grid.locator('iframe').count(), 0);
+  await count(3);
+  await page.click('#phase-edit');
+  await nameTab('리글 임시');
+  await phase('cbt').click();
+  assert.equal((await stored()).active, 1);
+  remote.length = 0;
+  await page.reload();
+  await frame(0).locator('#query').waitFor();
+  assert.deepEqual(remote, ['cbt.example.test']);
+  assert.deepEqual(await names(), ['sandbox', 'cbt', '리글 임시']);
+  assert.equal(await grid.locator('[data-axis=x]').getAttribute('aria-valuenow'), '55');
+  await phase('리글 임시').click();
+  assert.equal(await visiblePanes(), 3);
+  await page.click('#phase-edit');
+  await nameTab('리글');
+  await phase('sandbox').click();
+  await frame(0).locator('#query').waitFor();
+  await frame(1).locator('#json-input').waitFor();
+  await frame(2).locator('#temporary-note-input').waitFor();
+  await frame(3).locator('#timer-minutes').waitFor();
+  assert.equal(await visiblePanes(), 4);
+  assert.deepEqual(remote, ['cbt.example.test', 'sandbox.example.test']);
+  await shot('restored');
+  console.log(engine, 'per-phase naming, creation, copy, deletion, keyboard switching and lazy restoration OK');
+
+  const dragStart = remote.length;
+  await frame(0).locator('#query').fill('끌기 전 입력');
+  await frame(2).locator('#temporary-note-input').fill('끌기 전 메모');
+  const move = async (from, to) => {
+    await pane(from).locator('.pane-pick').dragTo(pane(to).locator('.pane-pick'));
+  };
+  await move(0, 2);
+  assert.equal(await frame(2).locator('#query').inputValue(), '끌기 전 입력');
+  assert.equal(await frame(0).locator('#temporary-note-input').inputValue(), '끌기 전 메모');
+  await move(2, 0);
+  assert.equal(remote.length, dragStart);
+  await page.click('#phase-add');
+  await nameTab('창 열기');
+  await page.locator('[data-source="tool:qr"]').dragTo(pane(1).locator('.pane-empty'));
+  await frame(1).locator('#qr-data').waitFor();
+  await page.locator('#site-list button').filter({ hasText: '표시 제한' }).click();
+  await page.waitForFunction(() => !!document.querySelector('.split-board:not([hidden]) iframe[src^="https://deny."]'));
+  assert.equal((await pane(0).locator('iframe').getAttribute('sandbox')).includes('allow-top-navigation'), false);
+  assert.equal(await pane(0).locator('iframe').getAttribute('referrerpolicy'), 'no-referrer');
+  async function openOther(button, hostname) {
+    const opened = context.waitForEvent('page');
+    await button.click();
+    const popup = await opened;
+    await popup.locator('#query').waitFor();
+    assert.equal(new URL(popup.url()).hostname, hostname);
+    assert.equal(await popup.evaluate(() => window.opener === null && !document.referrer), true);
+    await popup.close();
+    await page.bringToFront();
+  }
+  await openOther(pane(0).locator('.pane-window'), 'deny.example.test');
+  await openOther(pane(0).locator('.pane-link'), 'deny.example.test');
+  // Firefox gives blocked frames no document to query in Playwright.
+  if (engine !== 'firefox') assert.equal(await frame(0).locator('#query').count(), 0);
+  assert.equal(await frame(1).locator('#qr-data').isVisible(), true);
+  await count(3);
+  await page.locator('#site-list button').filter({ hasText: '이전 시스템' }).click();
+  assert.equal(await pane(2).locator('iframe').count(), 0);
+  assert.match(await pane(2).locator('.pane-message').textContent(), /새 창/);
+  assert.equal(remote.includes('legacy.example.test'), false);
+  await openOther(pane(2).locator('.pane-window'), 'legacy.example.test');
+  page.once('dialog', d => d.dismiss());
+  await pane(1).locator('.pane-clear').click();
+  assert.equal(await frame(1).locator('#qr-data').isVisible(), true);
+  page.once('dialog', d => d.accept());
+  await pane(1).locator('.pane-clear').click();
+  assert.equal(await pane(1).locator('iframe').count(), 0);
+  console.log(engine, 'drag and swap, X-Frame-Options / CSP restrictions, isolated popup and tab fallback OK');
+
+  await page.click('#phase-add');
+  await nameTab('도구 확인');
+  await count(4);
+  let resume;
+  const hold = new Promise(resolve => { resume = resolve; });
+  await page.route('**/static/qr.js*', async route => {
+    await hold;
+    await route.continue();
+  }, { times: 1 });
+  for (const tool of ['qr', 'url-shortener', 'test-data', 'sms']) await choose('tool:' + tool);
+  await frame(0).locator('#qr-data').waitFor({ state: 'attached' });
+  const qrFrame = pane(0).locator('iframe');
+  assert.equal(await qrFrame.isVisible(), false);
+  assert.equal(await qrFrame.evaluate(node => node.inert), true);
+  resume();
+  await qrFrame.waitFor({ state: 'visible' });
+  await frame(0).locator('#qr-data').fill('https://example.test/');
+  await frame(0).locator('#qr-form button[type=submit]').click();
+  await frame(0).locator('#qr-preview svg').waitFor();
+  await frame(1).locator('#url-shortener-input').fill('https://example.test/split-test');
+  await frame(1).locator('#url-shortener-submit').click();
+  await frame(1).locator('#url-shortener-output').waitFor();
+  await frame(2).locator('[data-tab=message]').click();
+  await frame(2).locator('#message-output').fill('한글 확인');
+  // The fixture has no SMS settings. Never save credentials or send messages.
+  await frame(3).locator('.sms-config').waitFor();
+  await shot('tools');
+  for (const [width, height] of [[1440,900],[1024,768],[850,720],[768,900],[390,844],[320,568],[640,360]]) {
+    await page.setViewportSize({ width, height });
+    const layout = await page.evaluate(() => ({
+      page: document.documentElement.scrollWidth,
+      bars: [...document.querySelectorAll('.split-board:not([hidden]) .pane-bar,.split-toolbar,.split-header')]
+        .map(bar => bar.scrollWidth - bar.clientWidth),
+      bodies: [...document.querySelectorAll('.split-board:not([hidden]) iframe')].map(frame => {
+        const html = frame.contentDocument.documentElement;
+        return [frame.title, html.scrollWidth - html.clientWidth];
+      }),
+    }));
+    assert.ok(layout.page <= width && Math.max(...layout.bars) < 3, JSON.stringify({ width, layout }));
+    assert.ok(layout.bodies.every(([, diff]) => diff <= 3), JSON.stringify({ width, layout }));
+    if (width === 390 || width === 850) await shot('tools-' + width);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '4번 화면으로 이동' }).click();
+  assert.ok((await box(3)).y + (await box(3)).height <= 844);
+  await page.getByRole('button', { name: '1번 화면으로 이동' }).click();
+  await pane(1).locator('.pane-pick').click();
+  assert.ok(await page.locator('#split-sources').isVisible());
+  page.once('dialog', d => d.accept());
+  await choose('tool:temporary-note');
+  assert.equal(await page.locator('#split-sources').isVisible(), false);
+  await frame(1).locator('#temporary-note-input').fill('세로 화면');
+  await pane(1).locator('.pane-zoom').click();
+  assert.equal(await visiblePanes(), 1);
+  await pane(1).locator('.pane-zoom').click();
+  assert.equal(await visiblePanes(), 4);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  console.log(engine, 'all seven tools, compact layouts and narrow sidebar interaction OK');
+
+  // Modifying a registered site in another tab must update names and remove stale panes.
+  const dashboard = await context.newPage();
+  await dashboard.goto(base);
+  await phase('sandbox').click();
+  await frame(0).locator('#query').fill('이름 변경 전');
+  const visits = remote.length;
+  await dashboard.evaluate(key => {
+    const data = JSON.parse(localStorage.getItem(key));
+    data.filters = [{ id: 'dev', name: 'sandbox팀' }, { id: 'qa', name: 'cbt팀' }];
+    Object.assign(data.links[0], { name: 'sandbox <em>서버</em>', filterId: 'dev' });
+    Object.assign(data.links[1], { favorite: true, filterId: 'qa' });
+    localStorage.setItem(key, JSON.stringify(data));
+  }, linkKey);
+  await pane(0).getByText('sandbox <em>서버</em>').waitFor();
+  assert.equal(await pane(0).locator('em').count(), 0);
+  assert.equal(await frame(0).locator('#query').inputValue(), '이름 변경 전');
+  assert.equal(remote.length, visits);
+  assert.match(await page.locator('#site-list button').first().textContent(), /★ cbt/);
+  await page.selectOption('#source-filter', 'dev');
+  assert.equal(await page.locator('#site-list button:visible').count(), 1);
+  await phase('cbt').click();
+  await page.selectOption('#source-filter', 'qa');
+  await phase('sandbox').click();
+  assert.equal(await page.inputValue('#source-filter'), 'dev');
+  await dashboard.evaluate(key => {
+    const data = JSON.parse(localStorage.getItem(key));
+    data.links.shift();
+    data.filters.shift();
+    localStorage.setItem(key, JSON.stringify(data));
+  }, linkKey);
+  await pane(0).locator('.pane-empty').waitFor();
+  assert.equal((await stored()).tabs[0].slots[0], null);
+  assert.equal(await page.inputValue('#source-filter'), '');
+  await dashboard.close();
+  await page.bringToFront();
+  console.log(engine, 'link editing, removal, escaping, pinned order and per-phase filters OK');
+
+  const other = await context.newPage();
+  await other.goto(split);
+  await other.click('button[data-count="3"]');
+  await page.bringToFront();
+  await count(2);
+  assert.equal((await stored()).tabs[0].count, 3);
+  assert.equal(await page.locator('#save-this-window').isVisible(), true);
+  page.once('dialog', d => d.accept());
+  await page.click('#save-this-window');
+  assert.equal((await stored()).tabs[0].count, 2);
+  assert.equal(await page.locator('#save-this-window').isVisible(), false);
+  await other.close();
+  console.log(engine, 'stale browser window cannot overwrite newer settings without confirmation OK');
+
+  await page.evaluate(([linkKey, layoutKey]) => {
+    localStorage.removeItem(linkKey);
+    localStorage.setItem('rossi-tools-work-links-v1', JSON.stringify([
+      { id: 'old', name: '이전 목록', url: 'https://sandbox.example.test/' },
+      { id: 'unsafe', name: '거부', url: 'javascript:void(0)' },
+      { id: 'image', name: '그림', url: 'data:text/plain,ignore' },
+      { id: 'credentials', name: '인증 정보', url: 'https://name:example@sandbox.example.test/' },
+    ]));
+    localStorage.setItem(layoutKey, JSON.stringify({ active: -28, tabs: [{
+      name: '검사', count: 200, slots: ['https://outside.example.test/', 'link:missing'], x: 1, y: 999,
+    }] }));
+  }, [linkKey, layoutKey]);
+  await page.goto(base);
+  await page.locator('.topbar .split-link').click();
+  await page.locator('.split-pane.selected').waitFor();
+  assert.equal(await visiblePanes(), 2);
+  assert.equal(await page.locator('#site-list button').count(), 1);
+  assert.equal(await grid.locator('iframe').count(), 0);
+  assert.equal((await stored()).tabs[0].x, 20);
+  assert.deepEqual(await names(), ['검사']);
+  await shot('empty');
+  await page.evaluate(() => localStorage.clear());
+  await page.goto(base + '/tools/qr/');
+  const newPage = context.waitForEvent('page');
+  await page.locator('.topbar .split-link').click();
+  const workspace = await newPage;
+  await workspace.frameLocator('.split-pane:first-of-type iframe').locator('#qr-data').waitFor();
+  assert.equal(workspace.url(), split);
+  await workspace.close();
+  await page.evaluate(key => localStorage.setItem(key, '{'), layoutKey);
+  await page.goto(split + '#link=https://outside.example.test');
+  await page.locator('.split-pane.selected').waitFor();
+  assert.equal(await grid.locator('iframe').count(), 0);
+  assert.deepEqual(await names(), defaults);
+  await page.evaluate(([links, layout]) => {
+    localStorage.removeItem(layout);
+    localStorage.setItem(links, JSON.stringify({
+      filters: [{ id: 'one', name: 'SANDBOX' }, { id: 'two', name: 'cbt' }, { id: 'three', name: '리글' }],
+      links: [],
+    }));
+  }, [linkKey, layoutKey]);
+  await page.reload();
+  assert.deepEqual((await stored()).tabs.map(tab => tab.filterId), ['one', 'two', 'three']);
+  await phase('cbt').click();
+  await page.selectOption('#source-filter', '');
+  await page.click('#phase-edit');
+  page.once('dialog', d => d.accept());
+  await page.click('#phase-delete');
+  await page.reload();
+  assert.deepEqual(await names(), ['sandbox', '리글']);
+  assert.equal(await page.inputValue('#source-filter'), 'three');
+  console.log(engine, 'phase defaults, matching filters, saved names and deletions OK');
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });
+  });
+  await page.reload();
+  await count(4);
+  assert.match(await page.textContent('#save-status'), /저장 공간/);
+  assert.equal(await visiblePanes(), 4);
+  await choose('tool:json');
+  await frame(0).locator('#json-input').fill('메모리에서만');
+  await page.locator('.logout-form button').click();
+  await page.waitForSelector('#password');
+  console.log(engine, 'legacy links, shortcuts, invalid storage, URL filtering, memory fallback and logout OK');
+  assert.deepEqual(errors, []);
+}
+run().catch(async error => {
+  console.error(error);
+  process.exitCode = 1;
+  await shot('failure').catch(() => {});
+}).finally(async () => {
+  if (browser) await browser.close();
+  if (server) server.kill();
+  fs.rmSync(work, { recursive: true, force: true });
+});
