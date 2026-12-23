@@ -1,9 +1,14 @@
 # ROSSI TOOLS
 
-PHP 웹호스팅에서 실행되며 QA 실무를 위해 직접 개발한 개인 업무 도구 플랫폼
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/images/overview-mobile.png">
+  <img src="docs/images/overview.png" alt="QA 도구를 한 화면에. 업무 사이트와 7가지 도구를 최대 6칸에 배치할 수 있습니다. 예시는 JSON 뷰어, 타이머, 임시 메모를 연 3분할 화면입니다.">
+</picture>
 
-도구 목록은 `app/tools.php`에서 관리하며, 각 도구 화면은 `tools/{slug}.php`에
-추가합니다.
+QA 실무를 위해 직접 만든 개인용 웹 대시보드입니다. PHP 웹호스팅에 설치해 사용합니다.
+예를 들어 주문 API의 JSON 응답에서 할인 금액을 확인하고, 옆 칸에 환불 테스트 항목을 메모할 수 있습니다.
+
+[대시보드 보기](docs/images/dashboard.png) · [3분할 보기](docs/images/split-view.png) · [분할 사용법](#화면-분할) · [배포](#배포)
 
 ## 제공 기능
 
@@ -16,6 +21,8 @@ PHP 웹호스팅에서 실행되며 QA 실무를 위해 직접 개발한 개인 
 - **JSON 뷰어**: JSON 문법을 검사하고 보기 좋게 정리하거나 한 줄로 압축합니다.
 - **임시 메모**: 현재 브라우저에만 짧은 메모를 저장하고, 다음 날 자정(00:00 KST)에 자동 삭제합니다.
 - **집중 타이머**: 시간·분·초를 직접 입력하거나 1분·5분 단위로 가감해 실행하며, 종료 시 화면·소리·OS 알림으로 알려줍니다.
+
+새 도구는 [`app/tools.php`](app/tools.php)에 등록하고 [`tools/`](tools/) 아래에 `{slug}.php` 파일을 추가합니다.
 
 ## 화면 분할
 
