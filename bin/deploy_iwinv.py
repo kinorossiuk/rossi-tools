@@ -65,8 +65,8 @@ def read_file(sftp, path, limit, mode=0o644):
     check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == mode
           and info.st_size <= limit, f"파일 형식, 권한 또는 크기 불일치 {path.name}")
     with sftp.open(str(path), "rb") as stream:
-        if info.st_size > 32768:
-            stream.prefetch(info.st_size)
+        # Keep one read in flight. Older Paramiko versions cannot bound
+        # prefetch concurrency, even for a full audit over a slow connection.
         data = stream.read(info.st_size)
     check(len(data) == info.st_size, f"파일 읽기 실패 {path.name}")
     return data
@@ -101,7 +101,7 @@ def audit(sftp, old, new):
 
 
 def fetch(path, limit):
-    conn = http.client.HTTPSConnection(SITE, timeout=10)
+    conn = http.client.HTTPSConnection(SITE, timeout=20)
     try:
         conn.request("GET", path, headers={"Cache-Control": "no-cache"})
         result = conn.getresponse()
@@ -190,6 +190,7 @@ def publish(sftp, old, new, stage, versions):
         put(sftp, stage / f"{index}.next", data, 0o644)
     print(f"공개 파일 {len(changes)}개 교체 준비 완료")
     attempted = []
+    phase = "SFTP 파일 교체"
     try:
         for index, name in enumerate(changes):
             src, dest = str(stage / f"{index}.next"), str(PUBLIC / name)
@@ -201,13 +202,15 @@ def publish(sftp, old, new, stage, versions):
                 sftp.posix_rename(src, dest)
             else:
                 sftp.rename(src, dest)  # Standard SFTP rename never replaces an existing file.
+        phase = "SFTP 교체 후 대조"
         check(audit(sftp, old, new), "배포 후 파일 대조 실패")
+        phase = "HTTPS 검증"
         verify_site(changes)
     except Exception as error:
         failed = rollback(sftp, stage, attempted, old, new)
         result = "복구 필요 " + ", ".join(failed) if failed else "원본 복구 및 대조 완료"
         reason = str(error) if isinstance(error, StopDeployment) else type(error).__name__
-        raise StopDeployment(f"배포 중단 ({reason}). {result}. 백업 {stage.name}") from None
+        raise StopDeployment(f"배포 중단 ({phase}, {reason}). {result}. 백업 {stage.name}") from None
     return (f"백업 {backups}개 ({stage.name}), 교체 {len(changes)}개, "
             f"공개 파일 {len(new)}개 및 HTTPS 대조 완료.")
 

@@ -91,10 +91,34 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.verify.call_count, 2)
 
     def test_failed_https_rolls_back_changed_and_added_files(self):
-        self.verify.side_effect = TimeoutError
-        with self.assertRaisesRegex(deploy.StopDeployment, "원본 복구"):
+        self.verify.side_effect = TimeoutError("non-public detail")
+        with self.assertRaisesRegex(deploy.StopDeployment, "HTTPS 검증, TimeoutError.*원본 복구") as error:
             self.publish()
+        self.assertNotIn("non-public detail", str(error.exception))
         self.assert_original()
+
+    def test_sftp_verification_timeout_restores_without_repeating_writes(self):
+        with patch.object(deploy, "audit", side_effect=[False, TimeoutError("non-public detail")]):
+            with self.assertRaisesRegex(deploy.StopDeployment, "SFTP 교체 후 대조, TimeoutError.*원본 복구") as error:
+                self.publish()
+        self.assertNotIn("non-public detail", str(error.exception))
+        self.verify.assert_not_called()
+        self.assertEqual(self.sftp.moved.count("/public_html/static/add.js"), 1)
+        self.assert_original()
+
+    def test_large_file_without_prefetch_is_compared_to_the_last_byte(self):
+        name = "static/keep.js"
+        path = self.sftp.path(deploy.PUBLIC / name)
+        # Larger than 64 SFTP requests, with a change in the final block.
+        content = b"X" * (65 * 32768)
+        self.old[name] = content + b"1"
+        self.new[name] = content + b"2"
+        path.write_bytes(self.old[name])
+        self.publish()
+        self.assertEqual(path.read_bytes(), self.new[name])
+        path.write_bytes(content + b"3")
+        with self.assertRaisesRegex(deploy.StopDeployment, "예상과 다른 운영 파일"):
+            deploy.audit(self.sftp, self.old, self.new)
 
     def test_interrupted_swap_rolls_back_before_entrypoint(self):
         rename = self.sftp.posix_rename
