@@ -41,6 +41,14 @@ declare(strict_types=1);
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M12 3v18M2 12h20"/></svg>
         4<span>분할</span>
       </button>
+      <button type="button" data-count="5" aria-label="5분할">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M9 3v18m6-18v18M9 12h13"/></svg>
+        5<span>분할</span>
+      </button>
+      <button type="button" data-count="6" aria-label="6분할">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M9 3v18m6-18v18M2 12h20"/></svg>
+        6<span>분할</span>
+      </button>
     </div>
     <button type="button" id="split-rotate" aria-label="분할 방향 전환" title="좌우·상하 전환">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9a8.5 8.5 0 0 1 15-2l1 2m-5 0h5V4M20 15A8.5 8.5 0 0 1 5 17l-1-2m5 0H4v5"/></svg>
@@ -101,7 +109,7 @@ declare(strict_types=1);
 
   <footer class="split-footer">
     <nav class="pane-jumps" aria-label="화면으로 이동">
-      <?php for ($i = 1; $i <= 4; $i++): ?>
+      <?php for ($i = 1; $i <= 6; $i++): ?>
         <button type="button" aria-label="<?= $i ?>번 화면으로 이동"><?= $i ?></button>
       <?php endfor; ?>
     </nav>
@@ -116,7 +124,7 @@ declare(strict_types=1);
       <h2 id="phase-heading"></h2>
       <label for="phase-name">탭 이름</label>
       <input id="phase-name" name="name" maxlength="30" required placeholder="예) cbt 2차" autocomplete="off">
-      <p>탭별 사이트와 도구, 필터, 분할 개수와 비율을 이 브라우저에 자동 저장합니다. 로그아웃하거나 세션이 만료돼도 다시 로그인하면 배치가 복원됩니다. 각 사이트의 로그인 상태와 입력 내용은 분할 설정에 저장하지 않습니다.</p>
+      <p>이 브라우저에 탭별 사이트와 도구, 필터, 분할 개수를 자동 저장합니다. 2~6분할의 방향과 비율도 각각 기억합니다. 다시 로그인하면 배치를 복원합니다. 각 사이트의 로그인 상태와 입력 내용은 분할 설정에 저장하지 않습니다.</p>
       <div class="phase-buttons">
         <button type="button" id="phase-delete">삭제</button>
         <button type="button" id="phase-copy">복제</button>
@@ -137,9 +145,9 @@ declare(strict_types=1);
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
       <button type="button" class="pane-mode" hidden aria-pressed="false">창 전용</button>
-      <button type="button" class="pane-window" title="이 칸 위치에 별도 창으로 열기">
+      <button type="button" class="pane-window" aria-label="새 창" title="이 칸 위치에 별도 창으로 열기">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18"/></svg>
-        새 창
+        <span>새 창</span>
       </button>
       <a class="pane-link" title="새 탭에서 열기" aria-label="새 탭에서 열기" target="_blank" rel="noopener noreferrer">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H4v15h15v-6M11 13 21 3m-8 0h8v8"/></svg>

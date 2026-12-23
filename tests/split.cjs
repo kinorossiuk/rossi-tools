@@ -442,6 +442,7 @@ async function run() {
       const original = host.open.bind(host);
       host.open = (...args) => {
         window.attempts++;
+        window.lastPopupFeatures = args[2];
         return window.allowPopup ? original(...args) : null;
       };
     }
@@ -502,7 +503,7 @@ async function run() {
     const y = rect.y + rect.height / 2;
     await page.mouse.move(x, y);
     await page.mouse.down();
-    await page.mouse.move(x + (axis === 'x' ? pixels : 0), y + (axis === 'y' ? pixels : 0), { steps: 6 });
+    await page.mouse.move(x + (axis.startsWith('x') ? pixels : 0), y + (axis.startsWith('y') ? pixels : 0), { steps: 6 });
     await page.mouse.up();
   };
   const visiblePanes = () => grid.locator('.split-pane:visible').count();
@@ -542,6 +543,74 @@ async function run() {
   assert.equal(Number(await frame(3).locator('#timer-minutes').inputValue()), 14);
   await shot('four');
   console.log(engine, '2–4 panes, orientation, resize, zoom and hidden drafts OK');
+
+  const checkGrid = async (cols, rows, n) => {
+    assert.equal(await visiblePanes(), n);
+    const cells = await Promise.all(Array.from({ length: n }, (_, i) => box(i)));
+    const board = await grid.boundingBox();
+    assert.equal(new Set(cells.map(c => Math.round(c.x))).size, cols);
+    assert.equal(new Set(cells.map(c => Math.round(c.y))).size, rows);
+    for (const [i, cell] of cells.entries()) {
+      assert.ok(cell.width > 0 && cell.height > 0 && cell.x >= board.x && cell.y >= board.y);
+      assert.ok(cell.x + cell.width <= board.x + board.width + 1 && cell.y + cell.height <= board.y + board.height + 1);
+      for (const other of cells.slice(0, i)) {
+        assert.ok(cell.x >= other.x + other.width || cell.y >= other.y + other.height ||
+          other.x >= cell.x + cell.width || other.y >= cell.y + cell.height, 'panes must not overlap');
+      }
+    }
+    assert.equal(await grid.locator('[role=separator]:visible').count(), cols + rows - 2);
+  };
+  await count(5);
+  await checkGrid(3, 2, 5);
+  assert.ok((await box(0)).height > 1.9 * (await box(1)).height);
+  await choose('tool:qr');
+  await frame(4).locator('#qr-data').fill('5번 입력');
+  await shot('five');
+  await page.click('#split-rotate');
+  await checkGrid(2, 3, 5);
+  assert.ok((await box(0)).width > 1.9 * (await box(1)).width);
+  assert.equal(await pane(0).locator('.pane-window svg').evaluate(el => getComputedStyle(el).transform), 'none');
+  await grid.locator('[data-axis=y2]').press('ArrowUp');
+  const fiveCuts = (await stored()).tabs[0].cuts;
+  assert.ok(fiveCuts[1] < 65);
+  await shot('five-stacked');
+  await count(6);
+  await checkGrid(3, 2, 6);
+  assert.equal(await page.locator('.split-count button.stacked[data-count="5"]').count(), 1);
+  assert.equal(await page.locator('.split-count button.stacked[data-count="6"]').count(), 0);
+  await choose('tool:url-shortener');
+  await frame(5).locator('#url-shortener-input').fill('https://example.test/six');
+  await shot('six');
+  const balanced = await box(1);
+  await resize('x', 50);
+  await resize('x2', -45);
+  assert.ok((await box(1)).width < balanced.width - 80);
+  await grid.locator('[data-axis=x2]').press('Home');
+  assert.ok(Math.abs((await box(1)).width - balanced.width) < 2);
+  await page.click('#split-rotate');
+  await checkGrid(2, 3, 6);
+  await resize('y2', -40);
+  await resize('y', 24);
+  await grid.locator('[data-axis=x]').press('ArrowRight');
+  const sixLayout = (await stored()).tabs[0];
+  assert.equal(sixLayout.x, 55);
+  assert.ok(sixLayout.cuts[0] > 35 && sixLayout.cuts[1] < 63);
+  await shot('six-stacked');
+  await pane(5).locator('.pane-zoom').click();
+  assert.equal(await visiblePanes(), 1);
+  await pane(5).locator('.pane-zoom').click();
+  await count(2);
+  await count(5);
+  await checkGrid(2, 3, 5);
+  assert.deepEqual((await stored()).tabs[0].cuts, fiveCuts);
+  await count(6);
+  await checkGrid(2, 3, 6);
+  assert.deepEqual((await stored()).tabs[0].cuts, sixLayout.cuts);
+  assert.equal(await frame(4).locator('#qr-data').inputValue(), '5번 입력');
+  assert.equal(await frame(5).locator('#url-shortener-input').inputValue(), 'https://example.test/six');
+  await checkDraft();
+  await count(4);
+  console.log(engine, '5–6 panes, both orientations, two independent dividers, zoom and hidden drafts OK');
 
   await phase('cbt').click();
   assert.equal(await visiblePanes(), 2);
@@ -606,6 +675,12 @@ async function run() {
   assert.equal(await visiblePanes(), 4);
   assert.deepEqual(remote, ['cbt.example.test', 'sandbox.example.test']);
   await shot('restored');
+  await count(6);
+  await checkGrid(2, 3, 6);
+  assert.deepEqual((await stored()).tabs[0].cuts, sixLayout.cuts);
+  await frame(4).locator('#qr-data').waitFor();
+  await frame(5).locator('#url-shortener-input').waitFor();
+  await count(4);
   console.log(engine, 'per-phase naming, creation, copy, deletion, keyboard switching and lazy restoration OK');
 
   const dragStart = remote.length;
@@ -914,7 +989,7 @@ async function run() {
         'https://outside.example.test/', 'link:missing',
         { type: 'url', url: 'javascript:void(0)', openInSplit: true },
         { type: 'url', url: 'https://user:pass@sandbox.example.test/', openInSplit: true },
-      ], x: 1, y: 999,
+      ], x: 1, y: 999, cuts: [70, 30], layouts: { 6: { cuts: [39, 41] } },
     }] }));
   }, [linkKey, layoutKey]);
   await page.goto(base);
@@ -924,7 +999,9 @@ async function run() {
   assert.equal(await page.locator('#site-list button').count(), 1);
   assert.equal(await grid.locator('iframe').count(), 0);
   assert.equal((await stored()).tabs[0].x, 20);
-  assert.deepEqual((await stored()).tabs[0].slots, [null, null, null, null]);
+  assert.deepEqual((await stored()).tabs[0].cuts, [33.33, 66.67]);
+  assert.deepEqual((await stored()).tabs[0].layouts[6].cuts, [33.33, 66.67]);
+  assert.deepEqual((await stored()).tabs[0].slots, Array(6).fill(null));
   assert.deepEqual(await names(), ['검사']);
   await shot('empty');
   await page.evaluate(() => localStorage.clear());
@@ -1001,6 +1078,87 @@ async function run() {
   assert.equal((await stored()).tabs[2].slots[0], null);
   assert.doesNotMatch(JSON.stringify(await stored()), /build\/124/);
   console.log(engine, 'direct URLs in separate panes and copied phases, narrow UI, login recovery and removal OK');
+
+  // Upgrade a four-slot layout in place, retaining its assignments and ratios.
+  const legacy = { name: '이전 배치', count: 4, x: 56, y: 44,
+    slots: ['tool:json', 'tool:temporary-note', 'tool:timer', 'tool:qr'] };
+  await page.evaluate(([key, tab]) => localStorage.setItem(key, JSON.stringify({
+    active: 0, tabs: [tab, { name: '다른 탭', count: 2, slots: [] }],
+  })), [layoutKey, legacy]);
+  await page.reload();
+  await checkGrid(2, 2, 4);
+  const upgraded = (await stored()).tabs[0];
+  assert.deepEqual(upgraded.slots, [...legacy.slots, null, null]);
+  assert.equal(upgraded.x, legacy.x);
+  assert.equal(upgraded.y, legacy.y);
+  await count(5);
+  await address.fill(initialUrl);
+  await directOpen.click();
+  await checkWindowCard(4);
+  await grid.locator('[data-axis=x2]').press('ArrowLeft');
+  const five = (await stored()).tabs[0];
+  await count(6);
+  await address.fill(nextUrl);
+  await directOpen.click();
+  await checkWindowCard(5);
+  await page.click('#split-rotate');
+  await grid.locator('[data-axis=y2]').press('ArrowUp');
+  await grid.locator('[data-axis=y]').press('ArrowDown');
+  await page.click('#toggle-sources');
+  const savedSix = await stored();
+  assert.equal(savedSix.showSources, false);
+  assert.deepEqual(savedSix.tabs[0].slots.slice(4).map(s => s.url), [initialUrl, nextUrl]);
+  await page.setViewportSize({ width: 1366, height: 680 });
+  await page.locator('.logout-form button').click();
+  await page.fill('#password', password);
+  await page.locator('.access-main button').click();
+  await checkWindowCard(5);
+  await checkGrid(2, 3, 6);
+  assert.deepEqual(await stored(), savedSix);
+  const popupHeight = await page.evaluate(() => Number(/height=(\d+)/.exec(window.lastPopupFeatures)[1]));
+  const rowPitch = (await box(4)).y - (await box(2)).y;
+  assert.ok(popupHeight >= 100 && popupHeight + 42 <= rowPitch, 'allow room for popup chrome between rows');
+  assert.equal(await page.locator('#split-sources').isVisible(), false);
+  await count(5);
+  await page.reload();
+  await checkGrid(3, 2, 5);
+  assert.deepEqual((await stored()).tabs[0].cuts, five.cuts);
+  assert.equal(await page.evaluate(() => window.attempts), 1);
+  await count(2);
+  await page.reload();
+  assert.equal(await page.evaluate(() => window.attempts), 0);
+  await count(6);
+  await checkGrid(2, 3, 6);
+  assert.deepEqual((await stored()).tabs[0].cuts, savedSix.tabs[0].cuts);
+  assert.equal(await pane(4).locator('.pane-link').getAttribute('href'), initialUrl);
+  assert.equal(await pane(5).locator('.pane-link').getAttribute('href'), nextUrl);
+  assert.deepEqual(remote, []);
+  assert.equal(await registry(), linksBefore);
+  console.log(engine, 'legacy upgrade, 5/6 settings across reload and login, hidden URLs stay idle OK');
+
+  await page.click('#toggle-sources');
+  await page.click('#split-rotate');
+  await page.click('#split-even');
+  for (const width of [1024, 951, 841, 768, 681, 680, 451, 390, 320]) {
+    await page.setViewportSize({ width, height: width > 680 ? 768 : 568 });
+    if (width > 680) await checkGrid(3, 2, 6);
+    else {
+      assert.equal(await page.locator('.pane-jumps button:visible').count(), 6);
+      await page.getByRole('button', { name: '6번 화면으로 이동' }).click();
+      const last = await box(5);
+      assert.ok(last.y >= 0 && last.y + last.height <= 569);
+    }
+    const overflow = await page.locator('.split-toolbar, .split-footer, .split-board:visible .pane-bar')
+      .evaluateAll(nodes => nodes.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className));
+    assert.deepEqual(overflow, [], 'controls at width ' + width);
+    if (width === 841 || width === 320) await shot('six-' + width);
+  }
+  await pane(5).locator('.pane-pick').click();
+  await page.click('#close-sources');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('#split-sources').waitFor();
+  assert.equal((await stored()).showSources, true);
+  console.log(engine, 'six-pane controls and mobile jumps, desktop list preference OK');
 
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });

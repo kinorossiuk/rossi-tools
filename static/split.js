@@ -7,6 +7,8 @@
   const store = window.RossiWorkLinks;
   const storageKey = 'rossi-tools-split-v1';
   const defaultPhases = ['sandbox', 'cbt', '리글'];
+  const maxPanes = 6;
+  const equalThirds = [33.33, 66.67];
   const tabs = byId('phase-tabs');
   const boards = byId('split-boards');
   const sources = new Map();
@@ -22,6 +24,7 @@
   const nameField = byId('phase-name');
   const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
   const ratio = n => Number.isFinite(n) ? clamp(n, 20, 80) : 50;
+  const roundPercent = n => Math.round(n * 100) / 100;
   const cleanName = name => typeof name === 'string' ? store.cleanName(name, 30) : '';
   const isDirect = slot => slot?.type === 'url';
   let selected = 0;
@@ -124,15 +127,27 @@
     sources.delete(slot);
   }
 
+  // Two tracks use x or y. Three tracks use two cumulative percentages,
+  // with at least 20% of the available space between adjacent boundaries.
+  function readGeometry(data = {}) {
+    const [a, b] = Array.isArray(data.cuts) ? data.cuts : [];
+    const valid = Number.isFinite(a) && Number.isFinite(b) && a >= 20 && b <= 80 && roundPercent(b - a) >= 20;
+    return { stacked: data.stacked === true, x: ratio(data.x), y: ratio(data.y),
+      cuts: valid ? [a, b] : [...equalThirds] };
+  }
+
   function makeTab(data) {
+    const count = Number.isInteger(data.count) && data.count >= 2 && data.count <= maxPanes ? data.count : 2;
+    // Keep the current geometry at the original location for saved 2–4 pane tabs.
+    const layouts = {};
+    for (let n = 2; n <= maxPanes; n++) {
+      if (n !== count && data.layouts?.[n]) layouts[n] = readGeometry(data.layouts[n]);
+    }
     return {
       name: cleanName(data.name),
       filterId: Array.from(filter.options).some(option => option.value === data.filterId) ? data.filterId : '',
-      count: [2, 3, 4].includes(data.count) ? data.count : 2,
-      stacked: data.stacked === true,
-      x: ratio(data.x),
-      y: ratio(data.y),
-      slots: Array.from({ length: 4 }, (_, i) => readSlot(data.slots?.[i])),
+      count, ...readGeometry(data), layouts,
+      slots: Array.from({ length: maxPanes }, (_, i) => readSlot(data.slots?.[i])),
     };
   }
 
@@ -142,7 +157,7 @@
       const saved = JSON.parse(savedLayout);
       if (Array.isArray(saved?.tabs) && saved.tabs.length && saved.tabs.every(tab => tab && cleanName(tab.name))) {
         const active = Number.isInteger(saved.active) ? clamp(saved.active, 0, saved.tabs.length - 1) : 0;
-        return { active, tabs: saved.tabs.map(makeTab) };
+        return { active, tabs: saved.tabs.map(makeTab), showSources: saved.showSources !== false };
       }
     } catch { /* A new layout also works in memory. */ }
     // Only seed new workspaces. Saved names, filters and deletions take precedence.
@@ -150,7 +165,7 @@
       const matching = Array.from(filter.options).find(option => option.text.toLowerCase() === name);
       return makeTab({ name, filterId: matching?.value });
     });
-    return { active: 0, tabs: initial };
+    return { active: 0, tabs: initial, showSources: true };
   }
   const state = load();
   const current = () => state.tabs[state.active];
@@ -209,6 +224,11 @@
     root.classList.toggle('show-sources', open);
     byId('toggle-sources').setAttribute('aria-expanded', String(open));
     boards.inert = open && narrow.matches;
+    // The narrow-screen drawer is temporary. Preserve the desktop preference.
+    if (!narrow.matches && open !== state.showSources) {
+      state.showSources = open;
+      save();
+    }
     if (!open) resetAddress();
     if (open && focus) {
       const slot = current().slots[selected];
@@ -226,7 +246,8 @@
     const left = Math.round(screenX + edge + bounds.left);
     const top = Math.round(screenY + Math.max(0, outerHeight - innerHeight - edge) + bounds.top);
     const width = Math.round(bounds.width);
-    const height = Math.max(180, Math.round(bounds.height) - 42);
+    // Leave room for browser controls even on a laptop with three rows.
+    const height = Math.max(100, Math.round(bounds.height) - 42);
     return ['popup', 'left=' + left, 'top=' + top, 'width=' + width, 'height=' + height].join(',');
   }
 
@@ -512,24 +533,58 @@
     pane.querySelector(openInSplit ? '.pane-mode' : '.window-launch')?.focus();
   }
 
-  function setRatio(axis, value) {
-    const percent = Math.round(ratio(value));
-    current()[axis] = percent;
-    board.style.setProperty('--' + axis, String(percent / 100));
-    board.querySelector('[data-axis="' + axis + '"]').setAttribute('aria-valuenow', percent);
+  const tripleAxis = tab => tab.count < 5 ? null : tab.stacked ? 'y' : 'x';
+
+  function updateDividers() {
+    const tab = current();
+    const triple = tripleAxis(tab);
+    const [first, second] = tab.cuts;
+    board.dataset.triple = triple || '';
+    board.style.setProperty('--x', String(tab.x / 100));
+    board.style.setProperty('--y', String(tab.y / 100));
+    board.style.setProperty('--first', first + 'fr');
+    board.style.setProperty('--middle', roundPercent(second - first) + 'fr');
+    board.style.setProperty('--last', roundPercent(100 - second) + 'fr');
+    for (const grip of board.querySelectorAll('[data-axis]')) {
+      const axis = grip.dataset.axis[0];
+      const index = grip.dataset.axis.endsWith('2') ? 1 : 0;
+      const three = axis === triple;
+      grip.hidden = (index === 1 && !three) || (tab.count === 2 && axis !== (tab.stacked ? 'y' : 'x'));
+      if (grip.hidden) continue;
+      const label = axis === 'x' ? '좌우 크기 조절' : '상하 크기 조절';
+      grip.setAttribute('aria-label', three ? (index ? '두 번째 ' : '첫 번째 ') + label : label);
+      grip.setAttribute('aria-valuemin', index === 1 ? (first + 20).toFixed(2) : '20');
+      grip.setAttribute('aria-valuemax', three && !index ? (second - 20).toFixed(2) : '80');
+      grip.setAttribute('aria-valuenow', three ? tab.cuts[index] : tab[axis]);
+    }
   }
 
-  function makeDivider(axis) {
+  function makeDivider(axis, index = 0) {
     const vertical = axis === 'x';
     const grip = document.createElement('div');
-    grip.dataset.axis = axis;
+    grip.dataset.axis = axis + (index ? '2' : '');
     grip.tabIndex = 0;
     grip.setAttribute('role', 'separator');
-    grip.setAttribute('aria-label', vertical ? '좌우 크기 조절' : '상하 크기 조절');
     grip.setAttribute('aria-orientation', vertical ? 'vertical' : 'horizontal');
-    grip.setAttribute('aria-valuemin', '20');
-    grip.setAttribute('aria-valuemax', '80');
     grip.title = '끌어서 크기 조절 · 두 번 클릭하면 균등 분할';
+    function move(value) {
+      const tab = current();
+      if (axis === tripleAxis(tab)) {
+        const min = index ? tab.cuts[0] + 20 : 20;
+        const max = index ? 80 : tab.cuts[1] - 20;
+        tab.cuts[index] = roundPercent(clamp(value, min, max));
+      } else {
+        tab[axis] = Math.round(ratio(value));
+      }
+      updateDividers();
+    }
+    function reset() {
+      const tab = current();
+      if (axis === tripleAxis(tab)) tab.cuts = [...equalThirds];
+      else tab[axis] = 50;
+      updateDividers();
+      save();
+    }
     grip.addEventListener('pointerdown', event => {
       if (!event.isPrimary || event.button !== 0) return;
       grip.setPointerCapture(event.pointerId);
@@ -539,19 +594,21 @@
       if (!grip.hasPointerCapture(event.pointerId)) return;
       const rect = board.getBoundingClientRect();
       const offset = vertical ? event.clientX - rect.left : event.clientY - rect.top;
-      setRatio(axis, 100 * offset / (vertical ? rect.width : rect.height));
+      const gap = vertical ? grip.offsetWidth : grip.offsetHeight;
+      const size = (vertical ? rect.width : rect.height) - gap * (axis === tripleAxis(current()) ? 2 : 1);
+      if (size > 0) move(100 * (offset - (index + .5) * gap) / size);
     });
     grip.addEventListener('lostpointercapture', () => {
       board.classList.remove('resizing');
       save();
     });
-    grip.addEventListener('dblclick', () => { setRatio(axis, 50); save(); });
+    grip.addEventListener('dblclick', reset);
     grip.addEventListener('keydown', event => {
       const keys = vertical ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
-      if (event.key === 'Home') setRatio(axis, 50);
-      else if (keys.includes(event.key)) setRatio(axis, current()[axis] + (event.key === keys[0] ? -5 : 5));
-      else return;
+      if (event.key !== 'Home' && !keys.includes(event.key)) return;
       event.preventDefault();
+      if (event.key === 'Home') return reset();
+      move(Number(grip.getAttribute('aria-valuenow')) + (event.key === keys[0] ? -5 : 5));
       save();
     });
     return grip;
@@ -561,8 +618,8 @@
     const grid = document.createElement('div');
     grid.className = 'split-board';
     grid.setAttribute('role', 'tabpanel');
-    grid.append(makeDivider('x'), makeDivider('y'));
-    for (let i = 0; i < 4; i++) {
+    grid.append(makeDivider('x'), makeDivider('x', 1), makeDivider('y'), makeDivider('y', 1));
+    for (let i = 0; i < maxPanes; i++) {
       const pane = byId('pane-template').content.firstElementChild.cloneNode(true);
       pane.dataset.slot = i;
       grid.append(pane);
@@ -600,12 +657,13 @@
     board.classList.toggle('stacked', tab.stacked);
     board.classList.toggle('zoomed', zoom !== null);
     for (const button of root.querySelectorAll('button[data-count]')) {
-      button.setAttribute('aria-pressed', String(Number(button.dataset.count) === tab.count));
+      const count = Number(button.dataset.count);
+      const geometry = count === tab.count ? tab : tab.layouts[count];
+      button.setAttribute('aria-pressed', String(count === tab.count));
+      button.classList.toggle('stacked', count !== 4 && geometry?.stacked === true);
     }
     byId('split-rotate').disabled = tab.count === 4;
-    root.classList.toggle('stacked', tab.stacked && tab.count !== 4);
-    setRatio('x', tab.x);
-    setRatio('y', tab.y);
+    updateDividers();
     for (const pane of board.querySelectorAll('.split-pane')) {
       const i = Number(pane.dataset.slot);
       pane.hidden = i >= tab.count || (zoom !== null && zoom !== i);
@@ -778,7 +836,13 @@
     button.addEventListener('click', () => {
       const count = Number(button.dataset.count);
       const hiding = visible().slice(count).some(Boolean);
-      current().count = count;
+      const tab = current();
+      if (count !== tab.count) {
+        tab.layouts[tab.count] = readGeometry(tab);
+        Object.assign(tab, readGeometry(tab.layouts[count]));
+        delete tab.layouts[count];
+        tab.count = count;
+      }
       if (visible().includes(null)) selected = visible().indexOf(null);
       zoom = null;
       layout();
@@ -792,13 +856,14 @@
   });
   byId('split-even').addEventListener('click', () => {
     current().x = current().y = 50;
+    current().cuts = [...equalThirds];
     zoom = null;
     layout();
   });
   byId('toggle-sources').addEventListener('click', () => toggleSources(!root.classList.contains('show-sources')));
   byId('close-sources').addEventListener('click', () => toggleSources(false));
   root.querySelector('.source-shade').addEventListener('click', () => toggleSources(false));
-  narrow.addEventListener('change', () => toggleSources(!narrow.matches, false));
+  narrow.addEventListener('change', () => toggleSources(!narrow.matches && state.showSources, false));
   mobile.addEventListener('change', describeLayout);
   jumps.forEach((button, i) => button.addEventListener('click', () => {
     toggleSources(false);
@@ -936,6 +1001,6 @@
     current().slots[visible().indexOf(null)] = key;
   }
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-  toggleSources(!narrow.matches, false);
+  toggleSources(!narrow.matches && state.showSources, false);
   activate(state.active);
 })();

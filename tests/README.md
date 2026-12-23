@@ -3,8 +3,12 @@
 `split.cjs` runs a temporary copy of the PHP app on loopback with an isolated
 login, work links and short-link storage. Playwright supplies mock admin pages,
 including one with framing disabled. The suite checks dashboard cards and the top navigation,
-2–4 pane layouts, resizing and swapping, phase tabs and filters, saved settings,
+2–6 pane layouts, resizing and swapping, phase tabs and filters, saved settings,
 cross-window changes, slow tool startup, narrow viewports and popup fallback.
+It upgrades an older four-slot layout, exercises both dividers on three-column
+and three-row grids, and checks each layout's orientation and ratios across
+pane count changes, reloads and login. It also checks that hidden URLs stay
+idle on reload and mobile navigation preserves desktop sidebar visibility.
 Direct URL checks cover opening a deployment link without registration,
 rejecting invalid input, replacing a URL in a managed popup, preserving a
 neighboring draft and restoring each pane independently across copies,
@@ -42,7 +46,8 @@ Repeat with different test sites in panes 2 and 1, in that order. After
 opening pane 1, both windows should be above the workspace. Bring the
 workspace forward and click **열린 창 보기** in each pane in turn. Both windows
 should return together with the chosen one on top, without reloading either
-site. Repeat with three and four panes. Hidden panes and closed windows
+site. Repeat with three through six panes and both orientations where available.
+Check that separate windows fit their panes on a laptop display. Hidden panes and closed windows
 should stay out of the group.
 Also try a site that uses `Cross-Origin-Opener-Policy: same-origin`. After
 returning to the workspace, expect **Alt + Tab** guidance and an explicit
