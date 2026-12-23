@@ -147,6 +147,32 @@ async function run() {
   }
   console.log(engine, 'authenticated panel, workspace, unknown route and login policies OK');
 
+  // A phase name, a shortcut or a layout saved elsewhere cannot enable a development tool.
+  await page.goto(base);
+  for (const slug of ['api', 'automation']) {
+    const path = '/tools/' + slug + '/';
+    assert.equal(await page.locator('a[href^="' + path + '"]').count(), 0);
+    for (const route of [path, path + '?panel=1', '/?tool=' + slug + '&panel=1']) {
+      const blocked = await context.request.get(base + route);
+      assert.equal(blocked.status(), 404);
+      assert.equal(blocked.headers()['x-frame-options'], 'DENY');
+      assert.doesNotMatch(await blocked.text(), /class="tool-panel"/);
+    }
+  }
+  await page.evaluate(key => localStorage.setItem(key, JSON.stringify({
+    tabs: [{ name: 'sandbox', count: 3, slots: ['tool:api', 'tool:automation', 'tool:json'] }],
+  })), layoutKey);
+  for (const slug of ['api', 'automation']) {
+    await page.goto(split + '#tool=' + slug);
+    await frame(2).locator('#json-input').waitFor();
+    assert.equal(await page.locator('[data-source="tool:' + slug + '"]').count(), 0);
+    assert.deepEqual((await stored()).tabs[0].slots.slice(0, 3), [null, null, 'tool:json']);
+    assert.equal(await grid.locator('iframe').count(), 1);
+    await page.goto(base);
+  }
+  await page.evaluate(key => localStorage.removeItem(key), layoutKey);
+  console.log(engine, 'development tools stay unavailable in navigation, direct routes, panels and saved layouts OK');
+
   // Deployment URLs can change before a site is ever registered.
   await page.goto(split);
   const address = page.locator('#direct-url');

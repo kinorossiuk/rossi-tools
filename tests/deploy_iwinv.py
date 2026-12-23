@@ -189,16 +189,45 @@ class DeployTests(unittest.TestCase):
             self.publish()
         self.assertFalse(self.sftp.path(self.stage).exists())
 
-    def test_refuse_unsafe_archive(self):
+    def web_archive(self, extra):
         path = self.sftp.root / "test.zip"
+        entries = {name: Path(name).read_bytes() for name in ("index.php", "app/auth.php", ".htaccess")}
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.comment = b"expected"
+            for name, data in {**entries, **extra}.items():
+                archive.writestr("public_html/" + name, data)
+        return path
+
+    def test_refuse_unsafe_archive(self):
         for name in (".rossi-tools/security.php", "../security.php", "static/../config.js"):
-            with zipfile.ZipFile(path, "w") as archive:
-                archive.comment = b"expected"
-                for allowed in ("index.php", "app/auth.php", ".htaccess"):
-                    archive.write(allowed, "public_html/" + allowed)
-                archive.writestr("public_html/" + name, b"forbidden")
             with self.assertRaises(deploy.StopDeployment):
-                deploy.package(path, "expected")
+                deploy.package(self.web_archive({name: b"forbidden"}), "expected")
+
+    def test_refuse_development_tools_before_connecting(self):
+        for name, data in [
+            ("tools/api.php", b""),
+            ("tools/automation-tool.php", b""),
+            ("app/api_client.php", b""),
+            ("static/automation.min.js", b""),
+            ("static/API.css", b""),
+            ("static/vendor/automation.js", b""),
+            ("app/tools.php", b"return ['api' => []];"),
+            ("app/tools.php", b'return ["automation" => []];'),
+            ("index.php", b'<a href="/tools/api/">API</a>'),
+            ("index.php", b'<a href="/?tool=automation">test</a>'),
+            ("app/tools.php", b"require '../dev-tools/api/index.php';"),
+            ("tools/split.php", b'data-source="tool:api"'),
+            ("static/split.js", b'"/tools/split/#tool=automation"'),
+            ("static/split.js", b'"/tools/automation/?panel=1"'),
+        ]:
+            with self.subTest(name=name), self.assertRaisesRegex(deploy.StopDeployment, "운영 제외 도구"):
+                deploy.package(self.web_archive({name: data}), "expected")
+
+    def test_public_tools_and_solapi_allowed(self):
+        entries = {path: Path(path).read_bytes() for path in ("app/tools.php", "app/sms.php", "static/split.js")}
+        files = deploy.package(self.web_archive(entries), "expected")
+        for name, data in entries.items():
+            self.assertEqual(files[name], data)
 
 
 if __name__ == "__main__":

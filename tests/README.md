@@ -1,3 +1,11 @@
+# Production package checks
+
+Run `python3 -IB tests/deploy_iwinv.py -b` for offline archive, backup and
+rollback tests. Run `sh bin/package-web.sh HEAD` to validate the actual
+committed archive. Both checks work without hosting credentials. The production
+package excludes `dev-tools/` and rejects automation and API tool files,
+registry entries and route links in the public files.
+
 # Split view regression checks
 
 `split.cjs` runs a temporary copy of the PHP app on loopback with an isolated
@@ -5,6 +13,8 @@ login, work links and short-link storage. Playwright supplies mock admin pages,
 including one with framing disabled. The suite checks dashboard cards and the top navigation,
 1–6 pane layouts, resizing and swapping, phase tabs and filters, saved settings,
 cross-window changes, slow tool startup, narrow viewports and popup fallback.
+It also checks that the two development tools stay out of the dashboard,
+authenticated routes, panels, split shortcuts and restored layouts.
 Single-pane checks cover the full workspace on desktop and mobile, holding
 drafts during a 6 → 1 → 6 transition, and restoring one pane after tab
 duplication, reload and login without opening hidden sites.
