@@ -222,37 +222,43 @@
     const owner = nextOwner;
     const name = 'rossi-' + crypto.randomUUID();
     lastWindowRequest = performance.now();
+    const visibleAtLaunch = !document.hidden;
     const popup = owner.contentWindow.open(item.url, name, features);
     if (!popup) return null;
+    // Chrome can switch to a new tab synchronously inside open(), without
+    // dispatching a hidden event. Raising that tab on return traps the user.
+    const asTab = visibleAtLaunch && document.hidden;
     nextOwner = createWindowOwner();
-    return { url: item.url, owner, blank: owner.contentDocument, popup, name };
+    return { url: item.url, owner, blank: owner.contentDocument, popup, name, asTab };
   }
 
+  const connectedWindow = state => state === 'opened' || state === 'tab';
+  const windowLabels = {
+    opened: ['열린 창 보기', '별도 창이 가려졌다면 Alt + Tab으로 전환하세요.'],
+    tab: ['열린 탭 보기', '브라우저가 새 탭에서 열었습니다. Ctrl + Tab으로도 전환할 수 있습니다.'],
+    limited: ['새 창으로 열기', '창 전환이 제한됩니다. Alt + Tab으로 기존 창을 선택하세요.'],
+    lost: ['새 창으로 열기', '창이 닫혔거나 연결이 끊겼습니다. Alt + Tab으로 먼저 확인하세요.'],
+    manual: ['창 열기', '이 주소는 직접 열어 주세요.'],
+    blocked: ['창 열기', '창을 열지 못했습니다. 팝업 권한을 확인하거나 직접 열어 주세요.'],
+  };
   function windowStatus(card, state, requested = false) {
-    const text = {
-      opened: requested
-        ? '창 전환을 요청했습니다. 보이지 않으면 Alt + Tab 또는 위의 ‘새 창’을 사용하세요.'
-        : '별도 창이 가려졌다면 Alt + Tab으로 전환하세요.',
-      limited: '창 전환이 제한됩니다. Alt + Tab으로 기존 창을 선택하세요.',
-      lost: '창이 닫혔거나 연결이 끊겼습니다. Alt + Tab으로 먼저 확인하세요.',
-      manual: '이 주소는 직접 열어 주세요.',
-      blocked: '창을 열지 못했습니다. 팝업 권한을 확인하거나 직접 열어 주세요.',
-    };
+    const [label, message] = windowLabels[state];
     card.dataset.state = state;
-    card.querySelector('.pane-message').textContent = text[state];
-    card.querySelector('.window-launch').textContent = state === 'opened' ? '열린 창 보기'
-      : state === 'limited' || state === 'lost' ? '새 창으로 열기' : '창 열기';
-    card.querySelector('a').hidden = state === 'opened';
+    card.querySelector('.pane-message').textContent = requested && state === 'opened'
+      ? '창 전환을 요청했습니다. 보이지 않으면 Alt + Tab 또는 위의 ‘새 창’을 사용하세요.' : message;
+    card.querySelector('.window-launch').textContent = label;
+    card.querySelector('a').hidden = connectedWindow(state);
   }
 
   function raiseWindow(card, entry, manual = false) {
     try {
       if (entry.popup.closed) return windowStatus(card, 'lost');
       if (entry.owner && entry.owner.contentDocument === entry.blank) {
+        if (entry.asTab && !manual) return windowStatus(card, 'tab');
         // The empty URL keeps the current page and any unsaved edits intact.
         lastWindowRequest = performance.now();
         const target = entry.owner.contentWindow.open('', entry.name, 'popup');
-        if (target === entry.popup) return windowStatus(card, 'opened', manual);
+        if (target === entry.popup) return windowStatus(card, entry.asTab ? 'tab' : 'opened', manual);
         // A blocked background request can still work with a user's click.
         if (!target && !manual) return windowStatus(card, 'opened');
         // A site can change its window name. Close only a newly created blank.
@@ -276,7 +282,7 @@
       return;
     }
     const entry = siteWindows.get(item.key);
-    if (entry?.url === item.url && (action === 'auto' || card.dataset.state === 'opened')) {
+    if (entry?.url === item.url && (action === 'auto' || connectedWindow(card.dataset.state))) {
       return raiseWindow(card, entry, action === 'show');
     }
     // Never recursively launch a saved link to this workspace.
@@ -286,7 +292,7 @@
     if (!opened) return windowStatus(card, 'blocked');
     forgetWindow(item.key);
     siteWindows.set(item.key, opened);
-    windowStatus(card, opened.owner ? 'opened' : 'limited');
+    windowStatus(card, opened.asTab ? 'tab' : opened.owner ? 'opened' : 'limited');
   }
 
   function visibleWindowCards() {
@@ -299,7 +305,7 @@
   function checkWindows(raise) {
     if (document.hidden || !board || dialog.open) return;
     for (const card of visibleWindowCards()) {
-      if (card.dataset.state !== 'opened') continue;
+      if (!connectedWindow(card.dataset.state)) continue;
       const item = loaded.get(card.closest('.split-pane'));
       const entry = siteWindows.get(item.key);
       if (entry?.url !== item.url || entry.popup.closed) windowStatus(card, 'lost');

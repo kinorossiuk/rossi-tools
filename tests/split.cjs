@@ -256,10 +256,39 @@ async function run() {
   assert.deepEqual(remote, Array(3).fill('sandbox.example.test'));
   remote.length = 0;
   console.log(engine, 'browser tab return, live popup, explicit new window, blocked switch and closed popup OK');
+  // Chrome can hide the workspace inside open() without sending the hidden
+  // event. A return to the workspace must not send the user back to that tab.
+  await page.evaluate(() => {
+    window.tabSwitches = 0;
+    for (const owner of document.querySelectorAll('body > iframe')) {
+      const open = owner.contentWindow.open.bind(owner.contentWindow);
+      owner.contentWindow.open = (url, ...args) => {
+        if (!url && window.rejectSwitch) return null;
+        const popup = open(url, ...args);
+        if (url) Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+        else window.tabSwitches++;
+        return popup;
+      };
+    }
+  });
   const otherWindow = context.waitForEvent('page');
   await page.locator('#site-list button').filter({ hasText: 'cbt 어드민' }).click();
   const cbtPopup = await checkPopup(otherWindow, 'cbt.example.test');
   await checkWindowCard(1);
+  await page.evaluate(() => { delete document.hidden; });
+  await returnToSplit();
+  assert.equal(await pane(1).locator('.window-launch').textContent(), '열린 탭 보기');
+  assert.equal(await page.evaluate(() => window.tabSwitches), 0);
+  await pane(1).locator('.window-launch').click();
+  await page.bringToFront();
+  await returnToSplit();
+  assert.equal(await page.evaluate(() => window.tabSwitches), 1);
+  await page.evaluate(() => { window.rejectSwitch = true; });
+  await pane(1).locator('.window-launch').click();
+  await phase('cbt').click();
+  await phase('sandbox').click();
+  assert.equal(await pane(1).locator('.window-launch').textContent(), '새 창으로 열기');
+  await page.evaluate(() => { window.rejectSwitch = false; });
   await cbtPopup.close();
   await page.bringToFront();
   assert.deepEqual(remote, ['cbt.example.test']);
