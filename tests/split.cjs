@@ -167,6 +167,29 @@ async function run() {
   await page.locator('.topbar .split-link').click();
   await page.locator('#site-list button').first().waitFor();
   assert.deepEqual(remote, []);
+  // Open pane 2 first. A click in the workspace can cover its live popup.
+  await pane(1).locator('.pane-empty').click();
+  const openingRight = context.waitForEvent('page');
+  await page.locator('#site-list button').filter({ hasText: '표시 제한' }).click();
+  const rightPopup = await checkPopup(openingRight, 'deny.example.test');
+  const rightName = await rightPopup.evaluate(() => window.name);
+  await rightPopup.locator('#query').fill('2번 입력값');
+  await page.bringToFront();
+  assert.deepEqual(remote, ['deny.example.test']);
+  remote.length = 0;
+  // Record which window was requested. Counting pages alone misses a no-op focus().
+  await page.evaluate(() => {
+    const owners = document.querySelectorAll('body > iframe');
+    window.requests = [];
+    for (const owner of owners) {
+      const original = owner.contentWindow.open.bind(owner.contentWindow);
+      owner.contentWindow.open = (url, name, features) => {
+        window.requests.push([url, name]);
+        return window.rejectSwitch ? null : original(url, name, features);
+      };
+    }
+  });
+  const takeRequests = () => page.evaluate(() => window.requests.splice(0));
   const automatic = context.waitForEvent('page');
   await page.locator('#site-list button').filter({ hasText: 'sandbox 어드민' }).click();
   const firstPopup = await checkPopup(automatic, 'sandbox.example.test');
@@ -181,20 +204,40 @@ async function run() {
   await firstPopup.evaluate(() => history.pushState(null, '', '/detail/42'));
   await page.bringToFront();
 
-  // Record which window was requested. Counting pages alone misses a no-op focus().
-  await page.evaluate(() => {
-    const owners = document.querySelectorAll('body > iframe');
-    window.requests = [];
-    for (const owner of owners) {
-      const original = owner.contentWindow.open.bind(owner.contentWindow);
-      owner.contentWindow.open = (url, name, features) => {
-        window.requests.push([url, name]);
-        return window.rejectSwitch ? null : original(url, name, features);
-      };
-    }
-  });
   const windowName = await firstPopup.evaluate(() => window.name);
   assert.match(windowName, /^rossi-[0-9a-f-]{36}$/);
+  assert.notEqual(windowName, rightName);
+  // Opening a new window consumes the click. Ask for the other one first.
+  assert.deepEqual(await takeRequests(), [['', rightName], ['https://sandbox.example.test/board', windowName]]);
+  for (const [index, first, last] of [[1, windowName, rightName], [0, rightName, windowName]]) {
+    await pane(index).locator('.window-launch').click();
+    await page.bringToFront();
+    assert.deepEqual(await takeRequests(), [['', first], ['', last]]);
+  }
+  assert.equal(await rightPopup.locator('#query').inputValue(), '2번 입력값');
+  assert.equal(context.pages().length, 3);
+  await phase('cbt').click();
+  await returnToSplit();
+  assert.deepEqual(await takeRequests(), [], 'skip windows on an inactive board');
+  await phase('sandbox').click();
+  await page.bringToFront();
+  assert.deepEqual(await takeRequests(), [['', windowName], ['', rightName]], 'raise each window once');
+  await pane(0).locator('.pane-zoom').click();
+  await launch.click();
+  await page.bringToFront();
+  assert.deepEqual(await takeRequests(), [['', windowName]], 'skip a hidden pane');
+  await pane(0).locator('.pane-zoom').click();
+  await rightPopup.close();
+  await page.bringToFront();
+  await launch.click();
+  await page.bringToFront();
+  assert.deepEqual(await takeRequests(), [['', windowName]], 'leave a closed popup closed');
+  assert.deepEqual(remote, ['sandbox.example.test']);
+  assert.equal(await pane(1).locator('.window-launch').textContent(), '새 창으로 열기');
+  page.once('dialog', d => d.accept());
+  await pane(1).locator('.pane-clear').click();
+  console.log(engine, 'two window-only sites, restore peers first, skip hidden and closed windows OK');
+
   await launch.click();
   assert.match(await message.textContent(), /창 전환을 요청했습니다.*Alt \+ Tab.*새 창/);
   await page.bringToFront();

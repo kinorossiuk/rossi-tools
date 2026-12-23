@@ -34,6 +34,12 @@ browser tabs and return, then click the workspace and select **열린 창 보기
 Check which window is actually in front, that the draft and route remain
 intact, and that the site received a single document request. The automated
 test checks the requested target but cannot verify desktop window stacking.
+Repeat with different test sites in panes 2 and 1, in that order. After
+opening pane 1, both windows should be above the workspace. Bring the
+workspace forward and click **열린 창 보기** in each pane in turn. Both windows
+should return together with the chosen one on top, without reloading either
+site. Repeat with three and four panes. Hidden panes and closed windows
+should stay out of the group.
 Also try a site that uses `Cross-Origin-Opener-Policy: same-origin`. After
 returning to the workspace, expect **Alt + Tab** guidance and an explicit
 new-window action without another automatic request.

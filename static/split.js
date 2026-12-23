@@ -239,7 +239,7 @@
     limited: ['새 창으로 열기', '창 전환이 제한됩니다. Alt + Tab으로 기존 창을 선택하세요.'],
     lost: ['새 창으로 열기', '창이 닫혔거나 연결이 끊겼습니다. Alt + Tab으로 먼저 확인하세요.'],
     manual: ['창 열기', '이 주소는 직접 열어 주세요.'],
-    blocked: ['창 열기', '창을 열지 못했습니다. 팝업 권한을 확인하거나 직접 열어 주세요.'],
+    blocked: ['창 열기', '‘창 열기’를 다시 눌러 주세요. 계속 열리지 않으면 팝업 권한을 확인하세요.'],
   };
   function windowStatus(card, state, requested = false) {
     const [label, message] = windowLabels[state];
@@ -276,17 +276,23 @@
     const item = loaded.get(pane);
     if (!item) return;
     const card = pane.querySelector('.window-card');
+    // Opening a new popup consumes the click Chrome needs to raise its peers.
+    // Raise those first. A phase switch already visits every visible window.
+    if (card && !mobile.matches && action !== 'activate' && card.dataset.state !== 'tab') {
+      checkWindows(true, item.key);
+    }
     if (!card || action === 'new') {
       window.open(item.url, '_blank', windowFeatures(pane) + ',noopener,noreferrer');
       byId('split-status').textContent = '창이 열리지 않으면 팝업 권한을 확인하거나 새 탭 버튼을 사용하세요.';
       return;
     }
+    const manual = action === 'show';
     const entry = siteWindows.get(item.key);
-    if (entry?.url === item.url && (action === 'auto' || connectedWindow(card.dataset.state))) {
-      return raiseWindow(card, entry, action === 'show');
+    if (entry?.url === item.url && (!manual || connectedWindow(card.dataset.state))) {
+      return raiseWindow(card, entry, manual);
     }
     // Never recursively launch a saved link to this workspace.
-    if (action === 'auto' && new URL(item.url).origin === location.origin) return windowStatus(card, 'manual');
+    if (!manual && new URL(item.url).origin === location.origin) return windowStatus(card, 'manual');
     let opened;
     try { opened = launchSite(pane, item); } catch { /* Browser policy may block popups. */ }
     if (!opened) return windowStatus(card, 'blocked');
@@ -299,14 +305,14 @@
     return board.querySelectorAll('.split-pane:not([hidden]) .window-card');
   }
 
-  // Returning from a different browser tab can cover the popups. Only
-  // target existing windows on the active board. Never reopen a closed site
-  // or steal focus on ordinary clicks back into the workspace.
-  function checkWindows(raise) {
+  // Only target existing windows on the active board. Never reopen a closed
+  // site or steal focus on ordinary clicks back into the workspace.
+  function checkWindows(raise, exceptKey = null) {
     if (document.hidden || !board || dialog.open) return;
     for (const card of visibleWindowCards()) {
       if (!connectedWindow(card.dataset.state)) continue;
       const item = loaded.get(card.closest('.split-pane'));
+      if (item.key === exceptKey) continue;
       const entry = siteWindows.get(item.key);
       if (entry?.url !== item.url || entry.popup.closed) windowStatus(card, 'lost');
       else if (raise) raiseWindow(card, entry);
@@ -547,7 +553,9 @@
     describeLayout();
     save();
     for (const card of visibleWindowCards()) {
-      if (!card.dataset.state || activateWindows) openWindow(card.closest('.split-pane'), 'auto');
+      if (activateWindows || !card.dataset.state) {
+        openWindow(card.closest('.split-pane'), activateWindows ? 'activate' : 'assign');
+      }
     }
   }
 
