@@ -137,8 +137,8 @@
   }
 
   function makeTab(data) {
-    const count = Number.isInteger(data.count) && data.count >= 2 && data.count <= maxPanes ? data.count : 2;
-    // Keep the current geometry at the original location for saved 2–4 pane tabs.
+    const count = Number.isInteger(data.count) && data.count >= 1 && data.count <= maxPanes ? data.count : 2;
+    // A single pane has no dividers. Keep all multi-pane layouts while it is active.
     const layouts = {};
     for (let n = 2; n <= maxPanes; n++) {
       if (n !== count && data.layouts?.[n]) layouts[n] = readGeometry(data.layouts[n]);
@@ -146,7 +146,7 @@
     return {
       name: cleanName(data.name),
       filterId: Array.from(filter.options).some(option => option.value === data.filterId) ? data.filterId : '',
-      count, ...readGeometry(data), layouts,
+      count, ...readGeometry(count === 1 ? undefined : data), layouts,
       slots: Array.from({ length: maxPanes }, (_, i) => readSlot(data.slots?.[i])),
     };
   }
@@ -228,6 +228,7 @@
     if (!narrow.matches && open !== state.showSources) {
       state.showSources = open;
       save();
+      checkWindows(false);
     }
     if (!open) resetAddress();
     if (open && focus) {
@@ -300,12 +301,23 @@
     // dispatching a hidden event. Raising that tab on return traps the user.
     const asTab = visibleAtLaunch && document.hidden;
     nextOwner = createWindowOwner();
-    return { url: item.url, owner, blank: owner.contentDocument, popup, name, asTab };
+    return { url: item.url, owner, blank: owner.contentDocument, popup, name, asTab, features };
   }
 
-  const connectedWindow = state => state === 'opened' || state === 'tab';
+  // Targeting a named cross-origin window only raises it. Compare the current
+  // pane with the placement requested at launch, without reading the site.
+  function placementChanged(card, entry) {
+    if (!entry?.owner?.isConnected || entry.asTab) return false;
+    // Temporary zoom and the scrolling mobile list hide the desktop grid.
+    // Preserve any pending move until its real pane can be measured again.
+    if (zoom !== null || mobile.matches) return card.dataset.state === 'moved';
+    return entry.features !== windowFeatures(card.closest('.split-pane'));
+  }
+
+  const connectedWindow = state => state === 'opened' || state === 'tab' || state === 'moved';
   const windowLabels = {
     opened: ['열린 창 보기', '별도 창이 가려졌다면 Alt + Tab으로 전환하세요.'],
+    moved: ['이 칸에 창 열기', '바뀐 위치에 사이트를 새로 엽니다. 기존 창은 Alt + Tab으로 볼 수 있습니다.'],
     tab: ['열린 탭 보기', '브라우저가 새 탭에서 열었습니다. Ctrl + Tab으로도 전환할 수 있습니다.'],
     limited: ['새 창으로 열기', '창 전환이 제한됩니다. Alt + Tab으로 기존 창을 선택하세요.'],
     lost: ['새 창으로 열기', '창이 닫혔거나 연결이 끊겼습니다. Alt + Tab으로 먼저 확인하세요.'],
@@ -359,14 +371,18 @@
     }
     const manual = action === 'show';
     const entry = siteWindows.get(item.key);
+    const moved = placementChanged(card, entry);
     if (entry?.url === item.url && (!manual || connectedWindow(card.dataset.state))) {
-      return raiseWindow(card, entry, manual);
+      if (!moved) return raiseWindow(card, entry, manual);
+      // Never reload a site on a layout change or a tab switch. Only an
+      // explicit click can open a replacement at the pane's new coordinates.
+      if (!manual) return windowStatus(card, entry.popup.closed ? 'lost' : 'moved');
     }
     // Never recursively launch a saved link to this workspace.
     if (!manual && new URL(item.url).origin === location.origin) return windowStatus(card, 'manual');
     // Only a confirmed replacement of a direct URL can change a slot's
     // destination in place. Keep the existing managed popup when possible.
-    if (isDirect(item.key) && entry?.owner && entry.url !== item.url && item.canEmbed &&
+    if (!moved && isDirect(item.key) && entry?.owner && entry.url !== item.url && item.canEmbed &&
         !entry.asTab && !entry.popup.closed && entry.owner.contentDocument === entry.blank) {
       try {
         entry.popup.location.replace(item.url);
@@ -376,7 +392,15 @@
     }
     let opened;
     try { opened = launchSite(pane, item); } catch { /* Browser policy may block popups. */ }
-    if (!opened) return windowStatus(card, 'blocked');
+    if (!opened) {
+      // Keep the old window available if the user undoes the layout change.
+      if (moved && entry.url === item.url && !entry.popup.closed) {
+        windowStatus(card, 'moved');
+        card.querySelector('.pane-message').textContent = '새 창이 열리지 않았습니다. 팝업 권한을 확인하고 다시 시도하세요. 기존 창은 유지됩니다.';
+        return;
+      }
+      return windowStatus(card, 'blocked');
+    }
     forgetWindow(item.key);
     siteWindows.set(item.key, opened);
     windowStatus(card, opened.asTab ? 'tab' : opened.owner ? 'opened' : 'limited');
@@ -396,10 +420,14 @@
       if (item.key === exceptKey) continue;
       const entry = siteWindows.get(item.key);
       if (entry?.url !== item.url || entry.popup.closed) windowStatus(card, 'lost');
-      else if (raise) raiseWindow(card, entry);
+      else if (placementChanged(card, entry)) {
+        if (card.dataset.state !== 'moved') windowStatus(card, 'moved');
+      } else if (raise) raiseWindow(card, entry);
+      else if (card.dataset.state === 'moved') windowStatus(card, 'opened');
     }
   }
   window.addEventListener('focus', () => checkWindows(false));
+  window.addEventListener('resize', () => checkWindows(false));
   let openedAsTab = false;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
@@ -446,16 +474,12 @@
       mode.setAttribute('aria-pressed', String(!inline));
       mode.title = inline ? '이 사이트를 별도 창에서 자동으로 열기' : '창 전용을 끄고 분할 안에서 자동으로 열기';
     }
-    const pick = pane.querySelector('.pane-pick');
-    pick.draggable = !!item;
     const host = isDirect(item?.key) ? '' : item?.host || '';
-    pick.title = item ? item.name + (host ? ' · ' + host : '') + ' · 클릭해서 변경, 끌어서 위치 교환' : '이 칸에 열 항목 선택';
     pane.querySelector('.pane-name').textContent = item?.name || '화면 선택';
     pane.querySelector('.pane-host').textContent = host;
     pane.querySelector('.pane-link').hidden = !item;
     pane.querySelector('.pane-window').hidden = !item;
     pane.querySelector('.pane-clear').hidden = !item;
-    pane.querySelector('.pane-zoom').hidden = !item;
     if (!item) {
       pane.querySelector('.pane-link').removeAttribute('href');
       const button = document.createElement('button');
@@ -549,7 +573,8 @@
       const axis = grip.dataset.axis[0];
       const index = grip.dataset.axis.endsWith('2') ? 1 : 0;
       const three = axis === triple;
-      grip.hidden = (index === 1 && !three) || (tab.count === 2 && axis !== (tab.stacked ? 'y' : 'x'));
+      grip.hidden = tab.count === 1 || (index === 1 && !three) ||
+        (tab.count === 2 && axis !== (tab.stacked ? 'y' : 'x'));
       if (grip.hidden) continue;
       const label = axis === 'x' ? '좌우 크기 조절' : '상하 크기 조절';
       grip.setAttribute('aria-label', three ? (index ? '두 번째 ' : '첫 번째 ') + label : label);
@@ -578,12 +603,17 @@
       }
       updateDividers();
     }
+    function finishResize() {
+      board.classList.remove('resizing');
+      checkWindows(false);
+      save();
+    }
     function reset() {
       const tab = current();
       if (axis === tripleAxis(tab)) tab.cuts = [...equalThirds];
       else tab[axis] = 50;
       updateDividers();
-      save();
+      finishResize();
     }
     grip.addEventListener('pointerdown', event => {
       if (!event.isPrimary || event.button !== 0) return;
@@ -598,10 +628,7 @@
       const size = (vertical ? rect.width : rect.height) - gap * (axis === tripleAxis(current()) ? 2 : 1);
       if (size > 0) move(100 * (offset - (index + .5) * gap) / size);
     });
-    grip.addEventListener('lostpointercapture', () => {
-      board.classList.remove('resizing');
-      save();
-    });
+    grip.addEventListener('lostpointercapture', finishResize);
     grip.addEventListener('dblclick', reset);
     grip.addEventListener('keydown', event => {
       const keys = vertical ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
@@ -609,7 +636,7 @@
       event.preventDefault();
       if (event.key === 'Home') return reset();
       move(Number(grip.getAttribute('aria-valuenow')) + (event.key === keys[0] ? -5 : 5));
-      save();
+      finishResize();
     });
     return grip;
   }
@@ -642,7 +669,9 @@
 
   function describeLayout() {
     const showsSite = visible().some(key => sources.get(key)?.openInSplit);
-    if (mobile.matches) {
+    if (current().count === 1 && !showsSite) {
+      byId('split-status').textContent = '화면 제목을 눌러 사이트나 도구를 선택하세요.';
+    } else if (mobile.matches) {
       byId('split-status').textContent = showsSite ? '연결 거부 시 창 전용을 누르세요.' : '번호를 눌러 화면으로 이동하세요.';
     } else {
       byId('split-status').textContent = showsSite
@@ -653,6 +682,7 @@
 
   function layout(activateWindows = false) {
     const tab = current();
+    const single = tab.count === 1;
     board.dataset.count = tab.count;
     board.classList.toggle('stacked', tab.stacked);
     board.classList.toggle('zoomed', zoom !== null);
@@ -662,7 +692,9 @@
       button.setAttribute('aria-pressed', String(count === tab.count));
       button.classList.toggle('stacked', count !== 4 && geometry?.stacked === true);
     }
-    byId('split-rotate').disabled = tab.count === 4;
+    byId('split-rotate').disabled = single || tab.count === 4;
+    byId('split-even').disabled = single;
+    root.querySelector('.pane-jumps').hidden = single;
     updateDividers();
     for (const pane of board.querySelectorAll('.split-pane')) {
       const i = Number(pane.dataset.slot);
@@ -670,14 +702,22 @@
       if (pane.hidden) continue;
       pane.setAttribute('aria-label', (i + 1) + '번 화면');
       pane.querySelector('.pane-index').textContent = i + 1;
+      const item = sources.get(tab.slots[i]) || null;
+      setContent(pane, item);
+      const pick = pane.querySelector('.pane-pick');
+      const host = pane.querySelector('.pane-host').textContent;
+      pick.draggable = !!item && !single;
+      pick.title = item ? item.name + (host ? ' · ' + host : '') + ' · 클릭해서 변경' +
+        (single ? '' : ', 끌어서 위치 교환') : '이 칸에 열 항목 선택';
       const button = pane.querySelector('.pane-zoom');
+      button.hidden = single || !item;
       button.title = zoom === null ? '크게 보기' : '분할로 돌아가기';
       button.setAttribute('aria-label', button.title);
-      setContent(pane, sources.get(tab.slots[i]) || null);
     }
     selectSlot(Math.min(selected, tab.count - 1));
     describeLayout();
     save();
+    checkWindows(false);
     for (const card of visibleWindowCards()) {
       if (activateWindows || !card.dataset.state) {
         openWindow(card.closest('.split-pane'), activateWindows ? 'activate' : 'assign');
@@ -838,7 +878,7 @@
       const hiding = visible().slice(count).some(Boolean);
       const tab = current();
       if (count !== tab.count) {
-        tab.layouts[tab.count] = readGeometry(tab);
+        if (tab.count > 1) tab.layouts[tab.count] = readGeometry(tab);
         Object.assign(tab, readGeometry(tab.layouts[count]));
         delete tab.layouts[count];
         tab.count = count;

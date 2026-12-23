@@ -29,6 +29,10 @@ declare(strict_types=1);
       탭 편집
     </button>
     <div class="split-count" role="group" aria-label="화면 개수">
+      <button type="button" data-count="1" aria-label="1분할" title="1번 화면만 보기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/></svg>
+        1<span>분할</span>
+      </button>
       <button type="button" data-count="2" aria-label="2분할">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M12 3v18"/></svg>
         2<span>분할</span>
@@ -124,7 +128,7 @@ declare(strict_types=1);
       <h2 id="phase-heading"></h2>
       <label for="phase-name">탭 이름</label>
       <input id="phase-name" name="name" maxlength="30" required placeholder="예) cbt 2차" autocomplete="off">
-      <p>이 브라우저에 탭별 사이트와 도구, 필터, 분할 개수를 자동 저장합니다. 2~6분할의 방향과 비율도 각각 기억합니다. 다시 로그인하면 배치를 복원합니다. 각 사이트의 로그인 상태와 입력 내용은 분할 설정에 저장하지 않습니다.</p>
+      <p>이 브라우저에 탭별 사이트와 도구, 필터, 화면 개수(1~6개)를 자동 저장합니다. 2개 이상일 때는 방향과 비율도 각각 기억합니다. 다시 로그인하면 배치를 복원합니다. 각 사이트의 로그인 상태와 입력 내용은 분할 설정에 저장하지 않습니다.</p>
       <div class="phase-buttons">
         <button type="button" id="phase-delete">삭제</button>
         <button type="button" id="phase-copy">복제</button>

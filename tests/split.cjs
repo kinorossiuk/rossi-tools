@@ -154,8 +154,29 @@ async function run() {
   const initialUrl = 'https://sandbox.example.test/build/123?phase=qa&lang=ko#queue';
   const nextUrl = 'https://cbt.example.test/build/124?next=%2Fadmin#list';
   const registry = () => page.evaluate(key => localStorage.getItem(key), linkKey);
+  const single = page.getByRole('button', { name: '1분할', exact: true });
+  const checkSingle = async () => {
+    assert.equal(await single.getAttribute('aria-pressed'), 'true');
+    assert.equal(await grid.locator('.split-pane:visible').count(), 1);
+    assert.deepEqual(await pane(0).boundingBox(), await grid.boundingBox());
+    assert.equal(await grid.locator('[role=separator]:visible, .pane-zoom:visible').count(), 0);
+    assert.equal(await page.locator('.pane-jumps button:visible').count(), 0);
+    assert.ok(await page.isDisabled('#split-rotate') && await page.isDisabled('#split-even'));
+    assert.equal(await pane(0).locator('.pane-pick').evaluate(el => el.draggable), false);
+    assert.equal(await page.textContent('#source-target'), '1번 화면에 열기');
+  };
+  assert.deepEqual(await page.locator('.split-count button').evaluateAll(buttons =>
+    buttons.map(b => Number(b.dataset.count))), [1, 2, 3, 4, 5, 6]);
+  await single.click();
+  await checkSingle();
   await choose('tool:json');
   await frame(0).locator('#json-input').fill('다른 칸의 입력');
+  await checkSingle();
+  await shot('one');
+  await count(2);
+  assert.equal(await frame(0).locator('#json-input').inputValue(), '다른 칸의 입력');
+  assert.ok(await pane(0).locator('.pane-zoom').isVisible());
+  assert.ok(await page.isEnabled('#split-rotate') && await page.isEnabled('#split-even'));
   await pane(1).locator('.pane-empty').click();
   assert.ok(await address.evaluate(el => el === document.activeElement));
   const initialLayout = await stored();
@@ -302,6 +323,13 @@ async function run() {
   await page.bringToFront();
   assert.deepEqual(await takeRequests(), [['', windowName]], 'skip a hidden pane');
   await pane(0).locator('.pane-zoom').click();
+  await count(1);
+  await checkSingle();
+  await returnToSplit();
+  assert.deepEqual(await takeRequests(), [], 'do not raise hidden or resized windows in a single pane');
+  assert.equal(await rightPopup.locator('#query').inputValue(), '2번 입력값');
+  await count(2);
+  assert.equal(await launch.textContent(), '열린 창 보기');
   await rightPopup.close();
   await page.bringToFront();
   await launch.click();
@@ -599,6 +627,22 @@ async function run() {
   await pane(5).locator('.pane-zoom').click();
   assert.equal(await visiblePanes(), 1);
   await pane(5).locator('.pane-zoom').click();
+  await checkGrid(2, 3, 6);
+  await pane(5).locator('.pane-zoom').click();
+  await count(1);
+  await checkSingle();
+  await page.keyboard.press('Escape');
+  await checkSingle();
+  assert.deepEqual((await stored()).tabs[0].slots, sixLayout.slots);
+  await phase('cbt').click();
+  assert.equal(await visiblePanes(), 2);
+  await phase('sandbox').click();
+  await checkSingle();
+  await count(6);
+  assert.deepEqual((await stored()).tabs[0], sixLayout);
+  await checkDraft();
+  assert.equal(await frame(5).locator('#url-shortener-input').inputValue(), 'https://example.test/six');
+  console.log(engine, 'single pane fills the board, preserves hidden drafts and restores the six-pane layout OK');
   await count(2);
   await count(5);
   await checkGrid(2, 3, 5);
@@ -1041,6 +1085,8 @@ async function run() {
   remote.length = 0;
   const linksBefore = await registry();
   await page.setViewportSize({ width: 320, height: 568 });
+  await count(1);
+  await checkSingle();
   await pane(0).locator('.pane-empty').click();
   await address.fill(initialUrl);
   assert.ok(await page.locator('#split-sources').evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -1049,7 +1095,18 @@ async function run() {
   assert.equal(await address.isVisible(), false);
   await checkWindowCard(0);
   assert.match(await pane(0).locator('.pane-message').textContent(), /팝업/);
+  await checkSingle();
+  await shot('one-mobile');
+  const singleUrl = await stored();
+  await page.reload();
+  await checkWindowCard(0);
+  await checkSingle();
+  assert.deepEqual(await stored(), singleUrl);
+  assert.equal(await page.evaluate(() => window.attempts), 1, 'restore the single window-only URL once');
+  await page.setViewportSize({ width: 640, height: 360 });
+  await checkSingle();
   await page.setViewportSize({ width: 1440, height: 900 });
+  await count(2);
   await pane(1).locator('.pane-empty').click();
   await address.fill(initialUrl);
   await directOpen.click();
@@ -1127,19 +1184,42 @@ async function run() {
   await count(2);
   await page.reload();
   assert.equal(await page.evaluate(() => window.attempts), 0);
+  await count(1);
+  const savedOne = await stored();
+  assert.equal(savedOne.tabs[0].count, 1);
+  assert.deepEqual(savedOne.tabs[0].slots, savedSix.tabs[0].slots);
+  await page.locator('.logout-form button').click();
+  await page.fill('#password', password);
+  await page.locator('.access-main button').click();
+  await frame(0).locator('#json-input').waitFor();
+  await checkSingle();
+  assert.deepEqual(await stored(), savedOne);
+  assert.equal(await grid.locator('iframe').count(), 1);
+  assert.equal(await page.evaluate(() => window.attempts), 0, 'only the visible tool should start after login');
+  await page.click('#phase-edit');
+  await page.click('#phase-copy');
+  await nameTab('한 화면');
+  await page.reload();
+  await checkSingle();
+  assert.deepEqual((await stored()).tabs[2].slots, savedOne.tabs[0].slots);
+  assert.equal(await page.evaluate(() => window.attempts), 0);
+  await phase(legacy.name).click();
+  await checkSingle();
   await count(6);
   await checkGrid(2, 3, 6);
+  assert.equal((await stored()).tabs[2].count, 1, 'the copied tab should keep its own pane count');
+  assert.deepEqual((await stored()).tabs[0].layouts[4], savedSix.tabs[0].layouts[4]);
   assert.deepEqual((await stored()).tabs[0].cuts, savedSix.tabs[0].cuts);
   assert.equal(await pane(4).locator('.pane-link').getAttribute('href'), initialUrl);
   assert.equal(await pane(5).locator('.pane-link').getAttribute('href'), nextUrl);
   assert.deepEqual(remote, []);
   assert.equal(await registry(), linksBefore);
-  console.log(engine, 'legacy upgrade, 5/6 settings across reload and login, hidden URLs stay idle OK');
+  console.log(engine, 'legacy upgrade, 1/5/6 settings across copies, reload and login, hidden URLs stay idle OK');
 
   await page.click('#toggle-sources');
   await page.click('#split-rotate');
   await page.click('#split-even');
-  for (const width of [1024, 951, 841, 768, 681, 680, 451, 390, 320]) {
+  for (const width of [1024, 951, 841, 768, 681, 680, 511, 510, 451, 390, 320]) {
     await page.setViewportSize({ width, height: width > 680 ? 768 : 568 });
     if (width > 680) await checkGrid(3, 2, 6);
     else {
@@ -1159,6 +1239,81 @@ async function run() {
   await page.locator('#split-sources').waitFor();
   assert.equal((await stored()).showSources, true);
   console.log(engine, 'six-pane controls and mobile jumps, desktop list preference OK');
+
+  // Moving the live sixth pane to slot four and reducing the grid to five
+  // must not bring back the named popup at its old screen coordinates.
+  const launchAt = i => pane(i).locator('.window-launch');
+  const openAt = async i => {
+    await page.evaluate(() => { window.allowPopup = true; });
+    const opened = context.waitForEvent('page');
+    await launchAt(i).click();
+    const popup = await checkPopup(opened, 'cbt.example.test');
+    await page.evaluate(() => { window.allowPopup = false; });
+    return popup;
+  };
+  const requestedPosition = () => page.evaluate(() => {
+    const fields = new URLSearchParams(window.lastPopupFeatures.split(',').join('&'));
+    return { left: Number(fields.get('left')), top: Number(fields.get('top')) };
+  });
+  remote.length = 0;
+  const originalWindow = await openAt(5);
+  await originalWindow.locator('#query').fill('6번에서 작업 중');
+  await originalWindow.evaluate(() => history.pushState(null, '', '/detail/6'));
+  await page.bringToFront();
+  const startPosition = await requestedPosition();
+  const startBox = await box(5);
+  const attempts = await page.evaluate(() => window.attempts);
+  await move(5, 3);
+  assert.equal(await launchAt(3).textContent(), '이 칸에 창 열기');
+  await move(3, 5);
+  assert.equal(await launchAt(5).textContent(), '열린 창 보기');
+  await move(5, 3);
+  await count(5);
+  await pane(3).locator('.pane-zoom').click();
+  assert.equal(await launchAt(3).textContent(), '이 칸에 창 열기');
+  await returnToSplit();
+  await pane(3).locator('.pane-zoom').click();
+  await returnToSplit();
+  assert.equal(await page.evaluate(() => window.attempts), attempts, 'do not raise a misplaced popup');
+  assert.equal(await launchAt(3).textContent(), '이 칸에 창 열기');
+  assert.equal((await stored()).tabs[0].slots[3].url, nextUrl);
+  const endBox = await box(3);
+  assert.ok(endBox.x < startBox.x);
+  await launchAt(3).click(); // Simulate popup blocking, then retry.
+  assert.match(await pane(3).locator('.pane-message').textContent(), /팝업/);
+  assert.equal(await originalWindow.locator('#query').inputValue(), '6번에서 작업 중');
+  assert.deepEqual(remote, ['cbt.example.test']);
+  await count(6);
+  await move(3, 5);
+  assert.equal(await launchAt(5).textContent(), '열린 창 보기');
+  await move(5, 3);
+  await count(5);
+  const placedWindow = await openAt(3);
+  const endPosition = await requestedPosition();
+  assert.ok(Math.abs(endPosition.left - startPosition.left - (endBox.x - startBox.x)) <= 1);
+  assert.ok(Math.abs(endPosition.top - startPosition.top - (endBox.y - startBox.y)) <= 1);
+  assert.equal(placedWindow.url(), nextUrl);
+  assert.equal(new URL(originalWindow.url()).pathname, '/detail/6');
+  assert.equal(await originalWindow.locator('#query').inputValue(), '6번에서 작업 중');
+  await placedWindow.locator('#query').fill('4번에서 작업 중');
+  await page.bringToFront();
+  await resize('x2', -40);
+  assert.equal(await launchAt(3).textContent(), '이 칸에 창 열기');
+  // Slot 4 was opened with the custom five-pane ratio saved above.
+  await grid.locator('[data-axis=x2]').press('Home');
+  assert.equal(await launchAt(3).textContent(), '이 칸에 창 열기');
+  await grid.locator('[data-axis=x2]').press('ArrowLeft');
+  assert.deepEqual(await box(3), endBox);
+  assert.equal(await launchAt(3).textContent(), '열린 창 보기');
+  await page.evaluate(() => { window.allowPopup = true; });
+  await launchAt(3).click();
+  await page.bringToFront();
+  assert.equal(await launchAt(3).textContent(), '열린 창 보기');
+  assert.equal(await placedWindow.locator('#query').inputValue(), '4번에서 작업 중');
+  assert.deepEqual(remote, ['cbt.example.test', 'cbt.example.test']);
+  await originalWindow.close();
+  await placedWindow.close();
+  console.log(engine, 'popup placement after 6→4 swap and five-pane layout, blocked retry and reuse OK');
 
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });
