@@ -6,7 +6,7 @@ including one with framing disabled. The suite checks dashboard cards and the to
 2–4 pane layouts, resizing and swapping, phase tabs and filters, saved settings,
 cross-window changes, slow tool startup, narrow viewports and popup fallback.
 New and previously saved external links open a separate window automatically.
-The suite checks window reuse, blocked popups without an iframe fallback,
+The suite checks window reuse after a browser tab change, blocked popups without an iframe fallback,
 per-link inline opt-in, changing the mode from either view, address
 changes, stale edits and restoration after logout, an expired local PHP session
 and cookie loss. A failed link-registry read must leave
@@ -27,6 +27,16 @@ host, also check the response headers for `/tools/split/`, `/tools/json/` and
 single `X-Frame-Options: SAMEORIGIN` header. The others should return `DENY`.
 The mock pages cannot establish whether an actual admin allows embedding or
 whether its login works with a particular browser's cookie settings.
+
+For a native focus check, open a second browser tab and assign a test HTTPS
+site to the first pane. Navigate within its popup and type a draft. Switch
+browser tabs and return, then click the workspace and select **열린 창 보기**.
+Check which window is actually in front, that the draft and route remain
+intact, and that the site received a single document request. The automated
+test checks the requested target but cannot verify desktop window stacking.
+Also try a site that uses `Cross-Origin-Opener-Policy: same-origin`. After
+returning to the workspace, expect **Alt + Tab** guidance and an explicit
+new-window action without another automatic request.
 
 # Focus timer regression checks
 

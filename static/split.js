@@ -161,10 +161,6 @@
   byId('save-this-window').addEventListener('click', () => {
     if (confirm('다른 창에서 저장한 탭과 분할 설정을 이 창의 설정으로 덮어쓸까요?')) save(true);
   });
-  // A mobile browser can suspend a resize before the pointer is released.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && board?.classList.contains('resizing')) save();
-  });
 
   function toggleSources(open, focus = true) {
     root.classList.toggle('show-sources', open);
@@ -184,53 +180,145 @@
     return ['popup', 'left=' + left, 'top=' + top, 'width=' + width, 'height=' + height].join(',');
   }
 
-  // A window handle never goes into storage. Reuse the same site's window across phase tabs.
+  // Chrome won't reliably raise a detached cross-origin window. Give each
+  // HTTPS site a scriptless, empty opener, never the workspace itself.
+  // Only the standalone window navigates to the site.
   const siteWindows = new Map();
-  function launchSite(pane, item) {
-    const existing = siteWindows.get(item.key);
-    if (existing?.url === item.url && !existing.popup.closed) {
-      existing.popup.focus();
-      return true;
-    }
-    const popup = window.open('about:blank', '_blank', windowFeatures(pane));
-    if (!popup) return false;
-    try {
-      // Passing noopener to open() would also return null on success. Detach
-      // the blank window before it ever navigates to an external address.
-      popup.opener = null;
-      if (popup.opener !== null) throw new Error('Cannot isolate site window');
-      const link = popup.document.createElement('a');
-      link.href = item.url;
-      link.rel = 'noopener noreferrer';
-      link.click();
-      siteWindows.set(item.key, { url: item.url, popup });
-      return true;
-    } catch {
-      popup.close();
-      return false;
-    }
+  function forgetWindow(key) {
+    siteWindows.get(key)?.owner?.remove();
+    siteWindows.delete(key);
   }
 
-  function openWindow(pane, automatic = false) {
+  function createWindowOwner() {
+    const owner = document.createElement('iframe');
+    owner.hidden = true;
+    owner.tabIndex = -1;
+    owner.title = '별도 창 관리';
+    owner.referrerPolicy = 'no-referrer';
+    owner.sandbox = 'allow-same-origin allow-popups allow-popups-to-escape-sandbox';
+    document.body.append(owner);
+    return owner;
+  }
+
+  // An iframe added during the click doesn't receive the user's activation.
+  let nextOwner = createWindowOwner();
+  let lastWindowRequest = -Infinity;
+  function launchSite(pane, item) {
+    const features = windowFeatures(pane);
+    if (!item.canEmbed || !crypto.randomUUID) {
+      // Keep HTTP and local addresses detached, with manual window switching.
+      const popup = window.open('about:blank', '_blank', features);
+      if (!popup) return null;
+      try {
+        popup.opener = null;
+        if (popup.opener !== null) throw new Error('Cannot isolate site window');
+        popup.location.replace(item.url);
+        return { popup, url: item.url };
+      } catch {
+        popup.close();
+        return null;
+      }
+    }
+    const owner = nextOwner;
+    const name = 'rossi-' + crypto.randomUUID();
+    lastWindowRequest = performance.now();
+    const popup = owner.contentWindow.open(item.url, name, features);
+    if (!popup) return null;
+    nextOwner = createWindowOwner();
+    return { url: item.url, owner, blank: owner.contentDocument, popup, name };
+  }
+
+  function windowStatus(card, state, requested = false) {
+    const text = {
+      opened: requested
+        ? '창 전환을 요청했습니다. 보이지 않으면 Alt + Tab 또는 위의 ‘새 창’을 사용하세요.'
+        : '별도 창이 가려졌다면 Alt + Tab으로 전환하세요.',
+      limited: '창 전환이 제한됩니다. Alt + Tab으로 기존 창을 선택하세요.',
+      lost: '창이 닫혔거나 연결이 끊겼습니다. Alt + Tab으로 먼저 확인하세요.',
+      manual: '이 주소는 직접 열어 주세요.',
+      blocked: '창을 열지 못했습니다. 팝업 권한을 확인하거나 직접 열어 주세요.',
+    };
+    card.dataset.state = state;
+    card.querySelector('.pane-message').textContent = text[state];
+    card.querySelector('.window-launch').textContent = state === 'opened' ? '열린 창 보기'
+      : state === 'limited' || state === 'lost' ? '새 창으로 열기' : '창 열기';
+    card.querySelector('a').hidden = state === 'opened';
+  }
+
+  function raiseWindow(card, entry, manual = false) {
+    try {
+      if (entry.popup.closed) return windowStatus(card, 'lost');
+      if (entry.owner && entry.owner.contentDocument === entry.blank) {
+        // The empty URL keeps the current page and any unsaved edits intact.
+        lastWindowRequest = performance.now();
+        const target = entry.owner.contentWindow.open('', entry.name, 'popup');
+        if (target === entry.popup) return windowStatus(card, 'opened', manual);
+        // A blocked background request can still work with a user's click.
+        if (!target && !manual) return windowStatus(card, 'opened');
+        // A site can change its window name. Close only a newly created blank.
+        if (target && target.opener === entry.owner.contentWindow && target.location.href === 'about:blank') {
+          target.close();
+        }
+      }
+    } catch { /* A site can sever the opener relationship. */ }
+    // Don't repeatedly try an obsolete name when switching phases.
+    entry.owner?.remove();
+    windowStatus(card, 'limited');
+  }
+
+  function openWindow(pane, action) {
     const item = loaded.get(pane);
     if (!item) return;
     const card = pane.querySelector('.window-card');
-    if (!card) {
+    if (!card || action === 'new') {
       window.open(item.url, '_blank', windowFeatures(pane) + ',noopener,noreferrer');
       byId('split-status').textContent = '창이 열리지 않으면 팝업 권한을 확인하거나 새 탭 버튼을 사용하세요.';
       return;
     }
+    const entry = siteWindows.get(item.key);
+    if (entry?.url === item.url && (action === 'auto' || card.dataset.state === 'opened')) {
+      return raiseWindow(card, entry, action === 'show');
+    }
     // Never recursively launch a saved link to this workspace.
-    const manualOnly = automatic && new URL(item.url).origin === location.origin;
-    let opened = false;
-    try { opened = !manualOnly && launchSite(pane, item); } catch { /* Browser policy may block popups. */ }
-    card.dataset.state = opened ? 'opened' : 'waiting';
-    card.querySelector('.pane-message').textContent = opened
-      ? '이 사이트는 별도 창에서 열립니다.'
-      : manualOnly ? '이 주소는 직접 열어 주세요.' : '자동으로 창을 열지 못했습니다. 팝업 권한을 확인하거나 직접 열어 주세요.';
-    card.querySelector('.window-launch').textContent = opened ? '열린 창 보기' : '창 열기';
-    card.querySelector('a').hidden = opened;
+    if (action === 'auto' && new URL(item.url).origin === location.origin) return windowStatus(card, 'manual');
+    let opened;
+    try { opened = launchSite(pane, item); } catch { /* Browser policy may block popups. */ }
+    if (!opened) return windowStatus(card, 'blocked');
+    forgetWindow(item.key);
+    siteWindows.set(item.key, opened);
+    windowStatus(card, opened.owner ? 'opened' : 'limited');
   }
+
+  function visibleWindowCards() {
+    return board.querySelectorAll('.split-pane:not([hidden]) .window-card');
+  }
+
+  // Returning from a different browser tab can cover the popups. Only
+  // target existing windows on the active board. Never reopen a closed site
+  // or steal focus on ordinary clicks back into the workspace.
+  function checkWindows(raise) {
+    if (document.hidden || !board || dialog.open) return;
+    for (const card of visibleWindowCards()) {
+      if (card.dataset.state !== 'opened') continue;
+      const item = loaded.get(card.closest('.split-pane'));
+      const entry = siteWindows.get(item.key);
+      if (entry?.url !== item.url || entry.popup.closed) windowStatus(card, 'lost');
+      else if (raise) raiseWindow(card, entry);
+    }
+  }
+  window.addEventListener('focus', () => checkWindows(false));
+  let openedAsTab = false;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      // A mobile browser can suspend a resize before the pointer is released.
+      if (board?.classList.contains('resizing')) save();
+      // Some browsers turn a popup into a foreground tab. Don't immediately
+      // send the user back to that tab when they return to the workspace.
+      openedAsTab = performance.now() - lastWindowRequest < 500;
+    } else {
+      checkWindows(!mobile.matches && !openedAsTab);
+    }
+  });
 
   function showMessage(body, text) {
     const p = document.createElement('p');
@@ -245,6 +333,7 @@
     if (!template) return showMessage(body, '새 창이나 새 탭에서 열어 주세요.');
     const card = template.content.firstElementChild.cloneNode(true);
     card.querySelector('strong').textContent = item.host;
+    card.querySelector('.pane-message').setAttribute('role', 'status');
     card.querySelector('a').href = item.url;
     card.querySelector('.window-embed').hidden = !item.canEmbed;
     body.replaceChildren(card);
@@ -451,8 +540,8 @@
     selectSlot(Math.min(selected, tab.count - 1));
     describeLayout();
     save();
-    for (const card of board.querySelectorAll('.split-pane:not([hidden]) .window-card')) {
-      if (!card.dataset.state || activateWindows) openWindow(card.closest('.split-pane'), true);
+    for (const card of visibleWindowCards()) {
+      if (!card.dataset.state || activateWindows) openWindow(card.closest('.split-pane'), 'auto');
     }
   }
 
@@ -642,7 +731,7 @@
     } else if (event.target.closest('.pane-mode, .window-embed')) {
       changeLinkMode(pane, !loaded.get(pane)?.openInSplit);
     } else if (event.target.closest('.pane-window, .window-launch')) {
-      openWindow(pane);
+      openWindow(pane, event.target.closest('.pane-window') ? 'new' : 'show');
     } else if (event.target.closest('.pane-clear')) {
       assign(index, null);
     } else if (event.target.closest('.pane-zoom')) {
@@ -701,7 +790,7 @@
       return;
     }
     for (const [key, entry] of siteWindows) {
-      if (sources.get(key)?.url !== entry.url) siteWindows.delete(key);
+      if (sources.get(key)?.url !== entry.url) forgetWindow(key);
     }
     for (const tab of state.tabs) {
       if (!Array.from(filter.options).some(option => option.value === tab.filterId)) tab.filterId = '';

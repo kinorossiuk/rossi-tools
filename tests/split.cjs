@@ -98,11 +98,21 @@ async function run() {
     await checkWindowCard(i);
     await pane(i).locator('.window-embed').click();
   };
-  async function checkPopup(opened, hostname) {
+  async function checkPopup(opened, hostname, managed = true) {
     const popup = await opened;
     await popup.locator('#query').waitFor();
     assert.equal(new URL(popup.url()).hostname, hostname);
-    assert.equal(await popup.evaluate(() => window.opener === null && !document.referrer), true);
+    assert.equal(await popup.evaluate(managed => {
+      if (document.referrer) return false;
+      if (!managed) return window.opener === null;
+      if (!window.opener || window.opener === window.opener.top) return false;
+      try {
+        void window.opener.document;
+        return false;
+      } catch (error) {
+        return error.name === 'SecurityError';
+      }
+    }, managed), true);
     await page.bringToFront();
     return popup;
   }
@@ -161,24 +171,98 @@ async function run() {
   await page.locator('#site-list button').filter({ hasText: 'sandbox 어드민' }).click();
   const firstPopup = await checkPopup(automatic, 'sandbox.example.test');
   await checkWindowCard(0);
+  const launch = pane(0).locator('.window-launch');
+  const message = pane(0).locator('.pane-message');
+  const returnToSplit = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   assert.equal(await pane(0).locator('.window-card a').isVisible(), false);
-  assert.equal(await pane(0).locator('.window-launch').textContent(), '열린 창 보기');
-  await pane(0).locator('.window-launch').click();
+  assert.equal(await launch.textContent(), '열린 창 보기');
+  assert.match(await message.textContent(), /Alt \+ Tab/);
+  await firstPopup.locator('#query').fill('창에 유지할 검색 조건');
+  await firstPopup.evaluate(() => history.pushState(null, '', '/detail/42'));
+  await page.bringToFront();
+
+  // Record which window was requested. Counting pages alone misses a no-op focus().
+  await page.evaluate(() => {
+    const owners = document.querySelectorAll('body > iframe');
+    window.requests = [];
+    for (const owner of owners) {
+      const original = owner.contentWindow.open.bind(owner.contentWindow);
+      owner.contentWindow.open = (url, name, features) => {
+        window.requests.push([url, name]);
+        return window.rejectSwitch ? null : original(url, name, features);
+      };
+    }
+  });
+  const windowName = await firstPopup.evaluate(() => window.name);
+  assert.match(windowName, /^rossi-[0-9a-f-]{36}$/);
+  await launch.click();
+  assert.match(await message.textContent(), /창 전환을 요청했습니다.*Alt \+ Tab.*새 창/);
+  await page.bringToFront();
+  await returnToSplit();
   await page.bringToFront();
   await phase('cbt').click();
+  await returnToSplit(); // No window for the inactive sandbox phase.
   await phase('sandbox').click();
   await page.bringToFront();
+  assert.deepEqual(await page.evaluate(() => window.requests), Array(3).fill(['', windowName]));
+  assert.equal(await launch.textContent(), '열린 창 보기');
   assert.equal(context.pages().length, 2);
   assert.deepEqual(remote, ['sandbox.example.test']);
-  await firstPopup.close();
+  assert.equal(await firstPopup.locator('#query').inputValue(), '창에 유지할 검색 조건');
+  assert.equal(new URL(firstPopup.url()).pathname, '/detail/42');
+  assert.equal(await page.locator('body > iframe').evaluateAll(owners => owners.length > 0 && owners.every(owner =>
+    !owner.src && owner.hidden && owner.contentDocument.URL === 'about:blank' &&
+    owner.sandbox.value === 'allow-same-origin allow-popups allow-popups-to-escape-sandbox')), true);
+
+  // The header action must open a separate, detached page even with a live popup.
+  const separate = context.waitForEvent('page');
+  await pane(0).locator('.pane-window').click();
+  const newPopup = await checkPopup(separate, 'sandbox.example.test', false);
+  assert.equal(new URL(newPopup.url()).pathname, '/board');
+  await newPopup.close();
   await page.bringToFront();
+  await page.evaluate(() => { window.rejectSwitch = true; });
+  await returnToSplit();
+  assert.equal(await launch.textContent(), '열린 창 보기');
+  await page.evaluate(() => { window.rejectSwitch = false; });
+  await launch.click();
+  await page.bringToFront();
+  assert.match(await message.textContent(), /창 전환을 요청했습니다/);
+  await page.evaluate(() => { window.rejectSwitch = true; });
+  await launch.click();
+  assert.match(await message.textContent(), /Alt \+ Tab/);
+  assert.equal(await launch.textContent(), '새 창으로 열기');
+  await returnToSplit();
+  await phase('cbt').click();
+  await phase('sandbox').click();
+  assert.equal(await launch.textContent(), '새 창으로 열기');
+  assert.equal(await firstPopup.locator('#query').inputValue(), '창에 유지할 검색 조건');
+  assert.equal(context.pages().length, 2);
+  assert.deepEqual(remote, ['sandbox.example.test', 'sandbox.example.test']);
+  await shot('switch-limited');
+  await page.evaluate(() => { window.rejectSwitch = false; });
+  const retry = context.waitForEvent('page');
+  await launch.click();
+  const replacement = await checkPopup(retry, 'sandbox.example.test');
+  assert.equal(new URL(replacement.url()).pathname, '/board');
+  assert.equal(await firstPopup.locator('#query').inputValue(), '창에 유지할 검색 조건');
+  await firstPopup.close();
+  await replacement.close();
+  await page.bringToFront();
+  await returnToSplit();
+  assert.match(await message.textContent(), /닫혔거나/);
+  assert.equal(await launch.textContent(), '새 창으로 열기');
+  assert.equal(context.pages().length, 1);
+  assert.deepEqual(remote, Array(3).fill('sandbox.example.test'));
+  remote.length = 0;
+  console.log(engine, 'browser tab return, live popup, explicit new window, blocked switch and closed popup OK');
   const otherWindow = context.waitForEvent('page');
   await page.locator('#site-list button').filter({ hasText: 'cbt 어드민' }).click();
   const cbtPopup = await checkPopup(otherWindow, 'cbt.example.test');
   await checkWindowCard(1);
   await cbtPopup.close();
   await page.bringToFront();
-  assert.deepEqual(remote, ['sandbox.example.test', 'cbt.example.test']);
+  assert.deepEqual(remote, ['cbt.example.test']);
   // After a reload only the explicitly enabled link may be an iframe.
   await pane(1).locator('.pane-mode').click();
   await frame(1).locator('#query').waitFor();
@@ -205,11 +289,24 @@ async function run() {
 
   // Simulate a browser that blocks automatic popups but permits a manual retry.
   await page.addInitScript(() => {
-    const original = window.open.bind(window);
+    if (window !== top) return;
     window.attempts = 0;
-    window.open = (...args) => {
-      window.attempts++;
-      return window.allowPopup ? original(...args) : null;
+    function blockPopups(host) {
+      const original = host.open.bind(host);
+      host.open = (...args) => {
+        window.attempts++;
+        return window.allowPopup ? original(...args) : null;
+      };
+    }
+    blockPopups(window);
+    const append = Element.prototype.append;
+    Element.prototype.append = function (...nodes) {
+      append.apply(this, nodes);
+      for (const el of nodes) {
+        if (el instanceof HTMLIFrameElement && el.hidden && el.sandbox.contains('allow-popups')) {
+          blockPopups(el.contentWindow);
+        }
+      }
     };
   });
   // A saved layout from before the default changed can include an empty exception list.
@@ -390,7 +487,7 @@ async function run() {
     await page.evaluate(() => { window.allowPopup = true; });
     const opened = context.waitForEvent('page');
     await button.click();
-    const popup = await checkPopup(opened, hostname);
+    const popup = await checkPopup(opened, hostname, await button.evaluate(el => el.matches('.window-launch')));
     await page.evaluate(() => { window.allowPopup = false; });
     await popup.close();
     await page.bringToFront();
