@@ -8,7 +8,7 @@
 QA 실무를 위해 직접 만든 개인용 웹 대시보드입니다. PHP 웹호스팅에 설치해 사용합니다.
 예를 들어 주문 API의 JSON 응답에서 할인 금액을 확인하고, 옆 칸에 환불 테스트 항목을 메모할 수 있습니다.
 
-[대시보드 보기](docs/images/dashboard.png) · [3분할 보기](docs/images/split-view.png) · [분할 사용법](#화면-분할) · [배포](#배포)
+[대시보드](docs/images/dashboard.png) · [3분할 예시](docs/images/split-view.png) · [사용법](#화면-분할) · [배포](#배포)
 
 ## 제공 기능
 
