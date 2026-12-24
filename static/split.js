@@ -1,6 +1,15 @@
 (() => {
   'use strict';
 
+  // This document lives only in the selected popup. On a subsequent Forward
+  // visit, the workspace has consumed the request and the button stays usable.
+  const restore = document.getElementById('split-return');
+  if (location.protocol === 'blob:' && restore) {
+    restore.addEventListener('click', () => history.back());
+    window.opener?.parent.postMessage('rossi-split-back-ready', location.origin);
+    return;
+  }
+
   const root = document.getElementById('split-view');
   if (!root) return;
   const byId = id => document.getElementById(id);
@@ -261,10 +270,13 @@
     const bounds = pane.querySelector('.pane-body').getBoundingClientRect();
     const edge = Math.max(0, (window.outerWidth - innerWidth) / 2);
     const left = Math.round(screenX + edge + bounds.left);
-    const top = Math.round(screenY + Math.max(0, outerHeight - innerHeight - edge) + bounds.top);
+    // Some window managers put the native title bar above the requested
+    // top coordinate. Keep it off the pane controls, including Back.
+    const titleBar = 32;
+    const top = Math.round(screenY + Math.max(0, outerHeight - innerHeight - edge) + bounds.top) + titleBar;
     const width = Math.round(bounds.width);
     // Leave room for browser controls even on a laptop with three rows.
-    const height = Math.max(100, Math.round(bounds.height) - 42);
+    const height = Math.max(100, Math.round(bounds.height) - titleBar - 42);
     return ['popup', 'left=' + left, 'top=' + top, 'width=' + width, 'height=' + height].join(',');
   }
 
@@ -272,6 +284,8 @@
   // HTTPS site a scriptless, empty opener, never the workspace itself.
   // Only the standalone window navigates to the site.
   const siteWindows = new Map();
+  const scriptUrl = document.currentScript.src;
+  let backDocument;
   function forgetWindow(key) {
     siteWindows.get(key)?.owner?.remove();
     siteWindows.delete(key);
@@ -331,12 +345,14 @@
   }
 
   const connectedWindow = state => state === 'opened' || state === 'tab' || state === 'moved';
+  const switcher = /Mac/.test(navigator.platform) ? '브라우저의 창 메뉴' : 'Alt + Tab';
+  const manualBack = '열린 창의 빈 곳을 우클릭해 ‘뒤로’를 선택하세요.';
   const windowLabels = {
-    opened: ['열린 창 보기', '별도 창이 가려졌다면 Alt + Tab으로 전환하세요.'],
-    moved: ['이 칸에 창 열기', '바뀐 위치에 사이트를 새로 엽니다. 기존 창은 Alt + Tab으로 볼 수 있습니다.'],
+    opened: ['열린 창 보기', '가려진 창은 ' + switcher + '에서 선택하세요.'],
+    moved: ['이 칸에 창 열기', '바뀐 위치에 사이트를 새로 엽니다. 기존 창은 ' + switcher + '에서 선택하세요.'],
     tab: ['열린 탭 보기', '브라우저가 새 탭에서 열었습니다. Ctrl + Tab으로도 전환할 수 있습니다.'],
-    limited: ['새 창으로 열기', '창 전환이 제한됩니다. Alt + Tab으로 기존 창을 선택하세요.'],
-    lost: ['새 창으로 열기', '창이 닫혔거나 연결이 끊겼습니다. Alt + Tab으로 먼저 확인하세요.'],
+    limited: ['새 창으로 열기', '창 전환이 제한됩니다. ' + switcher + '에서 기존 창을 선택하세요. ' + manualBack],
+    lost: ['새 창으로 열기', '창이 닫혔거나 연결이 끊겼습니다. ' + switcher + '에서 먼저 확인하세요.'],
     manual: ['창 열기', '이 주소는 직접 열어 주세요.'],
     blocked: ['창 열기', '‘창 열기’를 다시 눌러 주세요. 계속 열리지 않으면 팝업 권한을 확인하세요.'],
   };
@@ -344,9 +360,14 @@
     const [label, message] = windowLabels[state];
     card.dataset.state = state;
     card.querySelector('.pane-message').textContent = requested && state === 'opened'
-      ? '창 전환을 요청했습니다. 보이지 않으면 Alt + Tab 또는 위의 ‘새 창’을 사용하세요.' : message;
+      ? '창 전환을 요청했습니다. 보이지 않으면 ' + switcher + ' 또는 위의 ‘새 창’을 사용하세요.' : message;
     card.querySelector('.window-launch').textContent = label;
     card.querySelector('a').hidden = connectedWindow(state);
+    const back = card.closest('.split-pane').querySelector('.pane-back');
+    if (back) {
+      back.disabled = !connectedWindow(state);
+      back.title = back.disabled ? '연결된 창이 필요합니다. ' + manualBack : '이 창에서 이전 페이지로 이동 · 작성 중인 내용은 먼저 저장하세요.';
+    }
   }
 
   function raiseWindow(card, entry, manual = false) {
@@ -370,6 +391,71 @@
     entry.owner?.remove();
     windowStatus(card, 'limited');
   }
+
+  // An external site does not expose its history. Use an app-owned document
+  // in the same popup, without sending the site URL or browsing data anywhere.
+  function returnPage() {
+    if (!backDocument) {
+      const html = '<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="referrer" content="no-referrer">' +
+        '<meta name="color-scheme" content="dark light">' +
+        '<title>뒤로 가기 · ROSSI TOOLS</title><body><button id="split-return">직전 페이지로 돌아가기</button>' +
+        '<script src="' + scriptUrl + '"></script></body></html>';
+      backDocument = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    }
+    return backDocument + '#' + crypto.randomUUID();
+  }
+
+  function backInWindow(pane) {
+    const card = pane.querySelector('.window-card');
+    const item = loaded.get(pane);
+    if (!item || !card || !connectedWindow(card.dataset.state)) return;
+    const entry = siteWindows.get(item.key);
+    if (entry?.url !== item.url || entry.popup.closed) return windowStatus(card, 'lost');
+    // Restore stacking while the click still has user activation. Never use
+    // the launch/replacement path, even after a layout change.
+    const moved = card.dataset.state === 'moved';
+    if (!mobile.matches && !entry.asTab) checkWindows(true, item.key);
+    raiseWindow(card, entry, true);
+    if (!connectedWindow(card.dataset.state)) return;
+    windowStatus(card, moved ? 'moved' : card.dataset.state);
+    describeLayout();
+    entry.backUrl = null;
+    let history;
+    try { history = entry.popup.history; } catch { /* Cross-origin window. */ }
+    try {
+      if (history) return history.back();
+      entry.backUrl = returnPage();
+      entry.popup.location.href = entry.backUrl;
+    } catch {
+      entry.backUrl = null;
+      card.querySelector('.pane-message').textContent = '이동하지 못했습니다. ' + manualBack;
+    }
+  }
+
+  // Wait for the document itself, including when a site asks the user to
+  // confirm leaving. Only the exact request in the original window may act.
+  window.addEventListener('message', event => {
+    if (event.origin !== location.origin || event.data !== 'rossi-split-back-ready') return;
+    const entry = [...siteWindows.values()].find(site => site.popup === event.source);
+    if (!entry?.backUrl || entry.popup.closed) return;
+    try {
+      if (entry.popup.location.href !== entry.backUrl) return;
+      entry.backUrl = null;
+      const history = entry.popup.history;
+      // Skip the return document and the page we just left. If that page
+      // was the first, restore it instead of leaving the user here.
+      const first = history.length < 3;
+      history.go(first ? -1 : -2);
+      if (first) {
+        for (const card of visibleWindowCards()) {
+          const pane = card.closest('.split-pane');
+          if (siteWindows.get(loaded.get(pane).key) !== entry) continue;
+          card.querySelector('.pane-message').textContent = '이 창에 이전 페이지가 없습니다.';
+          byId('split-status').textContent = (Number(pane.dataset.slot) + 1) + '번 창에 이전 페이지가 없습니다.';
+        }
+      }
+    } catch { /* The popup was closed or navigated elsewhere. */ }
+  });
 
   function openWindow(pane, action) {
     const item = loaded.get(pane);
@@ -494,6 +580,8 @@
     pane.querySelector('.pane-name').textContent = item?.name || '화면 선택';
     pane.querySelector('.pane-host').textContent = host;
     pane.querySelector('.pane-link').hidden = !item;
+    const back = pane.querySelector('.pane-back');
+    if (back) back.hidden = !item || inline;
     pane.querySelector('.pane-window').hidden = !item;
     pane.querySelector('.pane-clear').hidden = !item;
     if (!item) {
@@ -1034,6 +1122,8 @@
     if (event.target.closest('.pane-pick, .pane-empty')) {
       selectSlot(index);
       toggleSources(true);
+    } else if (event.target.closest('.pane-back')) {
+      backInWindow(pane);
     } else if (event.target.closest('.pane-mode, .window-embed')) {
       changeLinkMode(pane, !loaded.get(pane)?.openInSplit);
     } else if (event.target.closest('.pane-window, .window-launch')) {

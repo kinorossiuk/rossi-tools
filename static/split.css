@@ -184,12 +184,14 @@ body:has(.split-view) { min-height: 0; }
 .pane-bar { flex-wrap: wrap; gap: 2px; padding: 4px 6px; border-bottom: 1px solid var(--line); background: var(--surface); container-type: inline-size; }
 .pane-bar :is(a, button) { padding: 0 6px; min-height: 32px; flex-shrink: 0; font-size: .8rem; }
 .pane-bar svg { width: 16px; height: 16px; }
+.pane-bar .pane-back { gap: 3px; min-width: 32px; color: var(--text); border-color: var(--line); }
+.pane-bar .pane-back:enabled:hover { color: var(--acid); border-color: #637634; }
 .pane-bar .pane-pick { justify-content: flex-start; flex: 1; min-width: 0; padding-left: 2px; color: var(--text); }
 .pane-pick[draggable=true]:active { cursor: grabbing; }
 .pane-pick svg { color: var(--muted); }
 .pane-host { color: var(--muted); font-weight: 400; text-overflow: ellipsis; overflow: hidden; }
 .pane-host:empty { display: none; }
-@container (max-width: 415px) { .pane-host, .pane-window svg { display: none; } }
+@container (max-width: 415px) { .pane-host, .pane-window svg, .pane-back span { display: none; } }
 .pane-index { display: grid; place-items: center; border-radius: 5px; min-width: 23px; height: 23px; background: var(--line); color: var(--text); font-size: .76rem; font-variant-numeric: tabular-nums; }
 .selected .pane-index { background: var(--acid); color: var(--bg); }
 .pane-bar .pane-window { font-size: .75rem; color: var(--text); }
@@ -204,8 +206,11 @@ body:has(.split-view) { min-height: 0; }
   .pane-bar .pane-window svg { display: block; }
   .pane-bar :is(button, a) { padding-inline: 2px; }
 }
+@container (max-width: 270px) {
+  .pane-bar .pane-back:not([hidden]) + .pane-pick { flex-basis: calc(100% - 36px); }
+}
 @container (max-width: 210px) {
-  .pane-bar .pane-pick:has(+ .pane-mode:not([hidden])) { flex-basis: 100%; }
+  .pane-bar .pane-back[hidden] + .pane-pick:has(+ .pane-mode:not([hidden])) { flex-basis: 100%; }
 }
 .pane-body { display: grid; min-width: 0; grid-template: minmax(0,1fr) / minmax(0,1fr); position: relative; }
 .pane-body iframe { border: 0; height: 100%; width: 100%; background: var(--bg); }

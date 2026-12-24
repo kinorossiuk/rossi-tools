@@ -60,7 +60,7 @@ async function run() {
   const errors = [];
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
-    if (url.origin === base) return route.continue();
+    if (url.origin === base || url.protocol === 'blob:') return route.continue();
     if (!['sandbox.example.test', 'cbt.example.test', 'deny.example.test', 'legacy.example.test'].includes(url.hostname)) {
       errors.push('Unexpected request ' + url.hostname);
       return route.abort();
@@ -78,7 +78,9 @@ async function run() {
         button{color:white;background:#304570;cursor:pointer}</style>
         <header>모의 어드민 · ${url.hostname}</header><main>
         <h2>업무 목록</h2><input id="query" aria-label="조회" placeholder="검색어">
-        <button id="login" onclick="this.textContent='로그인됨'">로그인</button></main></html>`,
+        <button id="login" onclick="this.textContent='로그인됨'">로그인</button>
+        <a id="detail" href="/detail/42" rel="noreferrer">상세</a>
+        <a id="edit" href="/edit/42" rel="noreferrer">수정</a></main></html>`,
     });
   });
   page = await context.newPage();
@@ -230,9 +232,59 @@ async function run() {
   await page.reload();
   const latest = await checkPopup(restoringBuild, 'cbt.example.test');
   assert.equal(latest.url(), nextUrl);
+  const backIn = i => pane(i).getByRole('button', { name: '이 창에서 뒤로 가기' });
+  assert.equal(await backIn(0).count(), 0, 'no popup controls on an embedded tool');
+  await frame(0).locator('#json-input').fill('옆 칸에서 작성 중');
+  await latest.locator('#detail').click();
+  await latest.waitForURL('**/detail/42');
+  await latest.locator('#edit').click();
+  await latest.waitForURL('**/edit/42');
+  const beforeBack = await stored();
+  await page.bringToFront();
+  await shot('window-back');
+  if (engine === 'chromium') {
+    await latest.locator('#query').click();
+    await latest.locator('#query').fill('이동 취소');
+    await latest.evaluate(() => {
+      window.onbeforeunload = e => { e.preventDefault(); e.returnValue = true; };
+    });
+    await page.bringToFront();
+    const dismiss = latest.waitForEvent('dialog').then(async dialog => {
+      assert.equal(dialog.type(), 'beforeunload');
+      await dialog.dismiss();
+    });
+    await Promise.all([dismiss, backIn(1).click()]);
+    await latest.evaluate(() => { window.onbeforeunload = null; });
+    assert.equal(new URL(latest.url()).pathname, '/edit/42');
+    assert.equal(await latest.locator('#query').inputValue(), '이동 취소');
+    await page.bringToFront();
+  }
+  for (const expected of ['**/detail/42', nextUrl]) {
+    await backIn(1).click();
+    await latest.waitForURL(expected);
+    await page.bringToFront();
+    assert.equal(page.url(), split);
+    assert.equal(await frame(0).locator('#json-input').inputValue(), '옆 칸에서 작성 중');
+    assert.deepEqual(await stored(), beforeBack);
+    assert.equal(context.pages().length, 2);
+  }
+  await backIn(1).click();
+  await pane(1).getByText('이 창에 이전 페이지가 없습니다.').waitFor();
+  await latest.waitForURL(nextUrl);
+  await latest.locator('#query').waitFor();
+  // A forward visit must not replay a previous Back request.
+  await latest.evaluate(() => history.forward());
+  await latest.locator('#split-return').click();
+  await latest.waitForURL(nextUrl);
+  await page.bringToFront();
+  assert.equal(context.pages().length, 2);
   await latest.close();
   await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  assert.equal(await backIn(1).isDisabled(), true);
+  console.log(engine, 'click Back twice in a managed popup, first page and closed window OK');
   await embed(1);
+  assert.equal(await backIn(1).count(), 0, 'no popup controls in inline mode');
   await frame(1).locator('#query').waitFor();
   await page.reload();
   await frame(1).locator('#query').waitFor();
@@ -292,10 +344,11 @@ async function run() {
   await checkWindowCard(0);
   const launch = pane(0).locator('.window-launch');
   const message = pane(0).locator('.pane-message');
+  const switcher = await page.evaluate(() => navigator.platform.includes('Mac')) ? /브라우저의 창 메뉴/ : /Alt \+ Tab/;
   const returnToSplit = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   assert.equal(await pane(0).locator('.window-card a').isVisible(), false);
   assert.equal(await launch.textContent(), '열린 창 보기');
-  assert.match(await message.textContent(), /Alt \+ Tab/);
+  assert.match(await message.textContent(), switcher);
   await firstPopup.locator('#query').fill('창에 유지할 검색 조건');
   await firstPopup.evaluate(() => history.pushState(null, '', '/detail/42'));
   await page.bringToFront();
@@ -330,6 +383,20 @@ async function run() {
   assert.equal(await rightPopup.locator('#query').inputValue(), '2번 입력값');
   await count(2);
   assert.equal(await launch.textContent(), '열린 창 보기');
+  // Navigate the second site (which forbids framing) without reloading
+  // either the first site's draft or the saved URL of the second site.
+  assert.deepEqual(remote, ['sandbox.example.test']);
+  await rightPopup.evaluate(() => history.pushState(null, '', '/detail/42'));
+  await page.bringToFront();
+  await backIn(1).click();
+  await rightPopup.waitForURL('https://deny.example.test/');
+  await page.bringToFront();
+  assert.deepEqual(await takeRequests(), [['', windowName], ['', rightName]]);
+  assert.equal(firstPopup.url(), 'https://sandbox.example.test/detail/42');
+  assert.equal(await firstPopup.locator('#query').inputValue(), '창에 유지할 검색 조건');
+  assert.equal(context.pages().length, 3);
+  assert.ok(remote.slice(1).every(host => host === 'deny.example.test'));
+  remote.length = 1;
   await rightPopup.close();
   await page.bringToFront();
   await launch.click();
@@ -342,7 +409,8 @@ async function run() {
   console.log(engine, 'two window-only sites, restore peers first, skip hidden and closed windows OK');
 
   await launch.click();
-  assert.match(await message.textContent(), /창 전환을 요청했습니다.*Alt \+ Tab.*새 창/);
+  assert.match(await message.textContent(), /창 전환을 요청했습니다.*새 창/);
+  assert.match(await message.textContent(), switcher);
   await page.bringToFront();
   await returnToSplit();
   await page.bringToFront();
@@ -376,7 +444,7 @@ async function run() {
   assert.match(await message.textContent(), /창 전환을 요청했습니다/);
   await page.evaluate(() => { window.rejectSwitch = true; });
   await launch.click();
-  assert.match(await message.textContent(), /Alt \+ Tab/);
+  assert.match(await message.textContent(), switcher);
   assert.equal(await launch.textContent(), '새 창으로 열기');
   await returnToSplit();
   await phase('cbt').click();
@@ -816,6 +884,7 @@ async function run() {
   const beforeClose = remote.length;
   await pane(0).locator('.pane-mode').click();
   await checkWindowCard(0);
+  assert.equal(await backIn(0).isDisabled(), true, 'blocked popups cannot navigate');
   assert.equal(context.pages().length, 1);
   assert.equal(remote.length, beforeClose);
   assert.equal(await pane(0).locator('.pane-mode').isEnabled(), true);

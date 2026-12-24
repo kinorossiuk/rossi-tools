@@ -20,6 +20,10 @@ rejecting invalid input, replacing a URL in a managed popup, preserving a
 neighboring draft and restoring each pane independently across copies,
 reloads and logins.
 New and previously saved external links open a separate window automatically.
+Clicking **← 뒤로** in a pane must return its managed popup from edit to detail
+to list. Checks cover a history update on a site that rejects framing, the
+first page, a return via Forward, a cancelled navigation in Chrome, a blocked
+or closed window, and untouched drafts in a neighboring popup and panel.
 The suite checks window reuse after a browser tab change, blocked popups without an iframe fallback,
 per-link inline opt-in, changing the mode from either view, address
 changes, stale edits and restoration after logout, an expired local PHP session
@@ -48,6 +52,9 @@ browser tabs and return, then click the workspace and select **열린 창 보기
 Check which window is actually in front, that the draft and route remain
 intact, and that the site received a single document request. The automated
 test checks the requested target but cannot verify desktop window stacking.
+On Mac Chrome, check that the popup title bar leaves **← 뒤로** visible.
+Click it twice from the edit screen and check that the same foreground window
+returns to detail and then to the list. Repeat with a delayed leave prompt.
 Repeat with different test sites in panes 2 and 1, in that order. After
 opening pane 1, both windows should be above the workspace. Bring the
 workspace forward and click **열린 창 보기** in each pane in turn. Both windows

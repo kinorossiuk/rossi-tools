@@ -147,6 +147,10 @@ declare(strict_types=1);
 <template id="pane-template">
   <section class="split-pane">
     <header class="pane-bar">
+      <button type="button" class="pane-back" hidden disabled aria-label="이 창에서 뒤로 가기" title="이 창에서 이전 페이지로 이동">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+        <span>뒤로</span>
+      </button>
       <button type="button" class="pane-pick" title="이 칸에 열 항목 선택">
         <span class="pane-index"></span>
         <span class="pane-name"></span>
