@@ -24,7 +24,7 @@ declare(strict_types=1);
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></svg>
       목록
     </button>
-    <button type="button" id="phase-edit" title="탭 이름 변경, 복제 또는 삭제">
+    <button type="button" id="phase-edit" title="탭 이름과 순서 변경, 복제 또는 삭제">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4 4M4 20l4-1L21 6l-4-4L4 15Z"/></svg>
       탭 편집
     </button>
@@ -128,6 +128,11 @@ declare(strict_types=1);
       <h2 id="phase-heading"></h2>
       <label for="phase-name">탭 이름</label>
       <input id="phase-name" name="name" maxlength="30" required placeholder="예) cbt 2차" autocomplete="off">
+      <div id="phase-order" hidden>
+        <label for="phase-position">탭 순서</label>
+        <select id="phase-position"></select>
+        <small>상단 탭을 끌어서 옮길 수도 있습니다. 키보드에서는 탭에 초점을 두고 Shift와 좌우 방향키를 함께 누르세요.</small>
+      </div>
       <p>이 브라우저에 탭별 사이트와 도구, 필터, 화면 개수(1~6개)를 자동 저장합니다. 2개 이상일 때는 방향과 비율도 각각 기억합니다. 다시 로그인하면 배치를 복원합니다. 각 사이트의 로그인 상태와 입력 내용은 분할 설정에 저장하지 않습니다.</p>
       <div class="phase-buttons">
         <button type="button" id="phase-delete">삭제</button>

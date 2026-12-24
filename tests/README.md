@@ -5,6 +5,9 @@ login, work links and short-link storage. Playwright supplies mock admin pages,
 including one with framing disabled. The suite checks dashboard cards and the top navigation,
 1–6 pane layouts, resizing and swapping, phase tabs and filters, saved settings,
 cross-window changes, slow tool startup, narrow viewports and popup fallback.
+Tab order checks cover dragging active and inactive tabs, keyboard moves,
+editing positions on narrow screens, inserting and copying at a chosen position,
+and preserving the active board, live drafts, saved filters and hidden layouts.
 Single-pane checks cover the full workspace on desktop and mobile, holding
 drafts during a 6 → 1 → 6 transition, and restoring one pane after tab
 duplication, reload and login without opening hidden sites.

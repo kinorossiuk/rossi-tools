@@ -23,6 +23,7 @@
   const jumps = root.querySelectorAll('.pane-jumps button');
   const dialog = byId('phase-dialog');
   const nameField = byId('phase-name');
+  const positionField = byId('phase-position');
   const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
   const ratio = n => Number.isFinite(n) ? clamp(n, 20, 80) : 50;
   const roundPercent = n => Math.round(n * 100) / 100;
@@ -775,19 +776,79 @@
     layout();
   }
 
+  // Change only the tab strip. Activating a board again would reset zoom,
+  // discard pending input and raise its external windows.
+  function movePhase(from, to) {
+    const active = current();
+    const [moved] = state.tabs.splice(from, 1);
+    state.tabs.splice(to, 0, moved);
+    state.active = state.tabs.indexOf(active);
+    renderTabs();
+    save();
+  }
+
+  let draggedPhase = null;
+  function clearInsertion() {
+    tabs.querySelector('[data-insert]')?.removeAttribute('data-insert');
+  }
+  function endPhaseDrag() {
+    draggedPhase = null;
+    clearInsertion();
+  }
+  function dropPosition(event) {
+    const buttons = Array.from(tabs.children);
+    const target = buttons.indexOf(event.target);
+    if (target !== -1) return target;
+    // In a gap, insert before the next tab, accounting for removal of the source.
+    const next = buttons.findIndex(button => button.getBoundingClientRect().left > event.clientX);
+    if (next === -1) return buttons.length - 1;
+    return next > draggedPhase ? next - 1 : next;
+  }
+  tabs.addEventListener('dragover', event => {
+    if (draggedPhase === null) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const position = dropPosition(event);
+    const target = tabs.children[position];
+    if (target.dataset.insert) return;
+    clearInsertion();
+    if (position !== draggedPhase) target.dataset.insert = draggedPhase < position ? 'after' : 'before';
+  });
+  tabs.addEventListener('dragleave', clearInsertion);
+  tabs.addEventListener('dragend', endPhaseDrag);
+  tabs.addEventListener('drop', event => {
+    if (draggedPhase === null) return;
+    event.preventDefault();
+    const from = draggedPhase;
+    const to = dropPosition(event);
+    endPhaseDrag();
+    if (from !== to) movePhase(from, to);
+  });
+
   function renderTabs() {
+    endPhaseDrag();
     tabs.replaceChildren();
     state.tabs.forEach((tab, i) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.id = 'phase-' + i;
       button.textContent = tab.name;
-      button.title = tab.name + ' · 두 번 클릭해서 편집';
+      button.draggable = state.tabs.length > 1;
+      button.title = tab.name + (button.draggable ? ' · 끌어서 순서 변경' : '') + ' · 두 번 클릭해서 편집';
       button.setAttribute('role', 'tab');
+      button.setAttribute('aria-keyshortcuts', 'Shift+ArrowLeft Shift+ArrowRight');
       button.setAttribute('aria-selected', String(i === state.active));
       button.tabIndex = i === state.active ? 0 : -1;
       button.addEventListener('click', () => {
-        if (state.active !== i) activate(i);
+        if (state.active !== i) {
+          activate(i);
+          tabs.children[i].focus({ preventScroll: true });
+        }
+      });
+      button.addEventListener('dragstart', event => {
+        draggedPhase = i;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('application/x-rossi-phase', '1');
       });
       const grid = grids.get(tab);
       if (grid) {
@@ -831,6 +892,15 @@
     byId('phase-heading').textContent = edit ? '탭 편집' : mode === 'copy' ? '탭 복제' : '새 탭 추가';
     nameField.value = edit ? current().name : mode === 'copy' ? current().name.slice(0, 26) + ' 복사본' : '';
     nameField.setCustomValidity('');
+    if (positionField) {
+      const others = state.tabs.filter(tab => !edit || tab !== current());
+      byId('phase-order').hidden = !others.length;
+      positionField.replaceChildren(new Option('1번째 · 맨 앞', '0'));
+      others.forEach((tab, i) => {
+        positionField.add(new Option((i + 2) + '번째 · ' + tab.name + ' 다음', String(i + 1)));
+      });
+      positionField.selectedIndex = edit ? state.active : others.length;
+    }
     byId('phase-delete').hidden = !edit;
     byId('phase-delete').disabled = state.tabs.length < 2;
     byId('phase-copy').hidden = !edit;
@@ -848,6 +918,13 @@
   });
   tabs.addEventListener('keydown', event => {
     const length = state.tabs.length;
+    if (event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      const to = state.active + (event.key === 'ArrowLeft' ? -1 : 1);
+      if (to >= 0 && to < length) movePhase(state.active, to);
+      tabs.children[state.active].focus();
+      return;
+    }
     const positions = {
       ArrowLeft: (state.active + length - 1) % length, ArrowRight: (state.active + 1) % length,
       Home: 0, End: length - 1,
@@ -870,11 +947,12 @@
     dialog.close();
     if (mode === 'edit') {
       current().name = name;
-      renderTabs();
-      save();
+      movePhase(state.active, positionField?.selectedIndex ?? state.active);
     } else {
-      state.tabs.push(makeTab({ ...(mode === 'copy' ? current() : {}), name }));
-      activate(state.tabs.length - 1);
+      const position = positionField?.selectedIndex ?? state.tabs.length;
+      const added = makeTab({ ...(mode === 'copy' ? current() : {}), name });
+      state.tabs.splice(position, 0, added);
+      activate(position);
     }
   });
   byId('phase-delete').addEventListener('click', () => {

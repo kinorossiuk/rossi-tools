@@ -536,6 +536,38 @@ async function run() {
   };
   const visiblePanes = () => grid.locator('.split-pane:visible').count();
   assert.equal(await visiblePanes(), 2);
+  // Dragging an inactive tab across the active one must not visit the dragged
+  // workspace, reset the active board or reload its frames.
+  const beforeMoves = await stored();
+  await pane(1).locator('.pane-zoom').click();
+  await phase('운영').dragTo(phase('sandbox'));
+  assert.deepEqual(await names(), ['운영', 'sandbox', 'cbt']);
+  assert.equal((await stored()).active, 1);
+  assert.equal(await phase('sandbox').getAttribute('aria-selected'), 'true');
+  assert.equal(await grid.getAttribute('aria-labelledby'), await phase('sandbox').getAttribute('id'));
+  assert.equal(await phase('sandbox').getAttribute('aria-controls'), await grid.getAttribute('id'));
+  assert.equal(await page.locator('.split-board').count(), 1);
+  assert.equal(await visiblePanes(), 1);
+  await phase('sandbox').press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  assert.deepEqual(await names(), ['sandbox', '운영', 'cbt']);
+  assert.equal(await phase('sandbox').evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press('Shift+ArrowRight');
+  await phase('운영').dragTo(phase('cbt'));
+  assert.deepEqual(await names(), defaults);
+  const strip = page.locator('#phase-tabs');
+  const first = await phase('sandbox').boundingBox();
+  const second = await phase('cbt').boundingBox();
+  const gap = (first.x + first.width + second.x) / 2 - (await strip.boundingBox()).x;
+  await phase('운영').dragTo(strip, { targetPosition: { x: gap, y: 16 } });
+  assert.deepEqual(await names(), ['sandbox', '운영', 'cbt']);
+  await phase('운영').dragTo(phase('cbt'));
+  assert.deepEqual(await stored(), beforeMoves);
+  assert.equal(await page.locator('#phase-tabs [data-insert]').count(), 0);
+  await pane(1).locator('.pane-zoom').click();
+  await checkDraft();
+  assert.deepEqual(remote, ['sandbox.example.test']);
+  console.log(engine, 'tab drag and keyboard moves retain active board, zoom, frames and drafts OK');
   await page.click('#split-rotate');
   assert.ok((await box(1)).y > (await box(0)).y);
   await page.click('#split-rotate');
@@ -1010,6 +1042,11 @@ async function run() {
   await other.goto(split);
   await other.click('button[data-count="3"]');
   await page.bringToFront();
+  const otherLayout = await stored();
+  await phase('sandbox').press('Shift+ArrowRight');
+  assert.deepEqual(await stored(), otherLayout);
+  assert.equal(await page.isVisible('#save-this-window'), true);
+  await phase('sandbox').press('Shift+ArrowLeft');
   await count(2);
   assert.equal((await stored()).tabs[0].count, 3);
   assert.equal(await page.locator('#save-this-window').isVisible(), true);
@@ -1099,6 +1136,44 @@ async function run() {
   assert.deepEqual(await stored(), migrated);
   assert.deepEqual(remote, []);
   assert.equal(await registry(), registryBeforeRename);
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.click('#phase-edit');
+  assert.equal(await page.inputValue('#phase-position'), '1');
+  await page.selectOption('#phase-position', '0');
+  await page.click('#phase-cancel');
+  assert.deepEqual(await stored(), migrated);
+  await page.click('#phase-edit');
+  await page.selectOption('#phase-position', '0');
+  assert.ok(await page.locator('#phase-dialog').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await shot('tab-position-mobile');
+  await nameTab('운영 확인');
+  await page.reload();
+  assert.deepEqual(await names(), ['운영 확인', custom.name]);
+  assert.deepEqual(await stored(), { ...migrated, active: 0,
+    tabs: [{ ...migrated.tabs[1], name: '운영 확인' }, migrated.tabs[0]] });
+  assert.equal(await page.inputValue('#source-filter'), 'three');
+  await page.click('#phase-add');
+  assert.equal(await page.inputValue('#phase-position'), '2');
+  await page.selectOption('#phase-position', '1');
+  await nameTab('신규');
+  await page.click('#phase-edit');
+  await page.click('#phase-copy');
+  assert.equal(await page.inputValue('#phase-position'), '3');
+  await page.selectOption('#phase-position', '0');
+  await nameTab('첫 탭');
+  await phase('첫 탭').dragTo(phase('신규'));
+  assert.deepEqual(await names(), ['운영 확인', '신규', '첫 탭', custom.name]);
+  assert.equal((await stored()).active, 2);
+  await page.reload();
+  assert.equal(await phase('첫 탭').getAttribute('aria-selected'), 'true');
+  assert.deepEqual(remote, []);
+  await restore([custom], 0);
+  await page.click('#phase-edit');
+  assert.equal(await page.isVisible('#phase-position'), false);
+  await page.click('#phase-cancel');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  console.log(engine, 'tab insertion, copy, cancel and mobile order persist with filters and hidden layouts OK');
 
   // A user-created name must keep its workspace. A later manual rename wins.
   await restore([oldTab, { ...custom, name: '운영' }, { ...custom, name: '운영 2' }], 0);
