@@ -1,5 +1,6 @@
 """Offline tests for the deploy workflow. No production credentials or SSH required."""
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -26,6 +27,9 @@ class LocalSFTP:
 
     def open(self, path, mode):
         return self.path(path).open("xb" if mode == "wx" else mode)
+
+    def remove(self, path):
+        self.path(path).unlink()
 
     def mkdir(self, path, mode):
         self.path(path).mkdir(mode=mode)
@@ -189,16 +193,141 @@ class DeployTests(unittest.TestCase):
             self.publish()
         self.assertFalse(self.sftp.path(self.stage).exists())
 
-    def test_refuse_unsafe_archive(self):
+    def cbt(self, enrollment="1" * 64):
+        editor = b'<html data-mode="offline">@@CSRF@@</html>'
+        digest = hashlib.sha256(editor).hexdigest()
+        self.new["app/cbt.php"] = f"const ROSSI_CBT_EDITOR = '{digest}';".encode()
+        return deploy.CbtRelease(self.new, editor, enrollment)
+
+    def cbt_record(self, digit):
+        return (digit * 64 + ":" + "a" * 32 + ":$2y$11$" + "b" * 53).encode()
+
+    def cbt_publish(self, cbt, stage=None):
+        return deploy.publish(self.sftp, self.old, self.new, stage or self.stage, ["old", "new"], cbt)
+
+    def submit(self, digit="1"):
+        approval = self.sftp.path(deploy.PRIVATE / ("cbt-allow-" + "1" * 64))
+        self.assertEqual(approval.read_bytes(), b"1" * 64)
+        self.assertEqual(approval.stat().st_mode & 0o777, 0o600)
+        approval.unlink()
+        candidate = self.sftp.path(deploy.PRIVATE / ("cbt-request-" + "1" * 64))
+        candidate.write_bytes(self.cbt_record(digit))
+        candidate.chmod(0o600)
+
+    def test_cbt_first_release_is_private_and_rerun_does_not_enroll_again(self):
+        cbt = self.cbt()
+        with patch.object(deploy.time, "sleep", side_effect=lambda _: self.submit()) as wait, \
+                patch.object(deploy, "check_cbt_login") as verify:
+            self.cbt_publish(cbt)
+            self.assertEqual(self.sftp.path(cbt.login).read_bytes(), self.cbt_record("1"))
+            self.assertEqual(self.sftp.path(cbt.path).read_bytes(), cbt.editor)
+            self.assertEqual(self.sftp.path(cbt.path).stat().st_mode & 0o777, 0o600)
+            moved = self.sftp.moved.copy()
+            self.cbt_publish(self.cbt(), deploy.PRIVATE / "backup-retry")
+            self.assertEqual(verify.call_count, 2)
+            self.assertEqual(wait.call_count, 1)
+            self.assertEqual(moved, self.sftp.moved)
+            self.assertFalse(any(self.sftp.path(deploy.PRIVATE).glob("cbt-allow-*")))
+            self.assertFalse(any(self.sftp.path(deploy.PRIVATE).glob("cbt-request-*")))
+
+    def test_cbt_timeout_disables_enrollment_and_rolls_back_public_and_private(self):
+        cbt = self.cbt()
+        with patch.object(deploy.time, "sleep"), self.assertRaisesRegex(deploy.StopDeployment, "시간 초과.*원본 복구"):
+            self.cbt_publish(cbt)
+        self.assert_original()
+        self.assertFalse(self.sftp.path(deploy.PUBLIC / "app/cbt.php").exists())
+        self.assertFalse(self.sftp.path(cbt.login).exists())
+        self.assertFalse(self.sftp.path(cbt.path).exists())
+        self.assertFalse(any(self.sftp.path(deploy.PRIVATE).glob("cbt-allow-*")))
+
+    def test_cbt_mismatched_approval_cannot_replace_existing_credentials(self):
+        cbt = self.cbt()
+        deploy.put(self.sftp, cbt.login, self.cbt_record("2"), 0o600)
+        with patch.object(deploy.time, "sleep", side_effect=lambda _: self.submit("3")), \
+                self.assertRaisesRegex(deploy.StopDeployment, "불일치.*원본 복구"):
+            self.cbt_publish(cbt)
+        self.assertEqual(self.sftp.path(cbt.login).read_bytes(), self.cbt_record("2"))
+        self.assert_original()
+
+    def test_cbt_failed_https_check_restores_existing_login_and_public_site(self):
+        cbt = self.cbt()
+        deploy.put(self.sftp, cbt.login, self.cbt_record("2"), 0o600)
+        deploy.put(self.sftp, cbt.path, cbt.editor, 0o600)
+        with patch.object(deploy.time, "sleep", side_effect=lambda _: self.submit()), \
+                patch.object(deploy, "check_cbt_login", side_effect=TimeoutError("private")), \
+                self.assertRaisesRegex(deploy.StopDeployment, "HTTPS 검증.*원본 복구"):
+            self.cbt_publish(cbt)
+        self.assert_original()
+        self.assertEqual(self.sftp.path(cbt.login).read_bytes(), self.cbt_record("2"))
+        self.assertEqual(self.sftp.path(self.stage / "cbt-login.bak").read_bytes(), self.cbt_record("2"))
+        self.assertEqual(self.sftp.path(cbt.path).read_bytes(), cbt.editor)
+
+    def test_cbt_unapproved_initial_setup_or_editor_mismatch_fails_closed(self):
+        cbt = self.cbt("")
+        with self.assertRaisesRegex(deploy.StopDeployment, "첫 등록 필요"):
+            self.cbt_publish(cbt)
+        self.assert_original()
+        with self.assertRaises(deploy.StopDeployment):
+            deploy.CbtRelease(self.new, cbt.editor + b"unreviewed", "")
+        with self.assertRaises(deploy.StopDeployment):
+            self.cbt("invalid")
+
+    def test_cbt_regular_release_preserves_login_and_checks_private_editor(self):
+        cbt = self.cbt("")
+        deploy.put(self.sftp, cbt.login, self.cbt_record("2"), 0o600)
+        with patch.object(deploy, "check_cbt_login") as verify:
+            self.cbt_publish(cbt)
+        verify.assert_called_once()
+        self.assertEqual(self.sftp.path(cbt.login).read_bytes(), self.cbt_record("2"))
+        self.assertEqual(self.sftp.path(cbt.path).read_bytes(), cbt.editor)
+
+    def web_archive(self, extra):
         path = self.sftp.root / "test.zip"
+        entries = {name: Path(name).read_bytes() for name in ("index.php", "app/auth.php", ".htaccess")}
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.comment = b"expected"
+            for name, data in {**entries, **extra}.items():
+                archive.writestr("public_html/" + name, data)
+        return path
+
+    def test_refuse_unsafe_archive(self):
         for name in (".rossi-tools/security.php", "../security.php", "static/../config.js"):
-            with zipfile.ZipFile(path, "w") as archive:
-                archive.comment = b"expected"
-                for allowed in ("index.php", "app/auth.php", ".htaccess"):
-                    archive.write(allowed, "public_html/" + allowed)
-                archive.writestr("public_html/" + name, b"forbidden")
             with self.assertRaises(deploy.StopDeployment):
-                deploy.package(path, "expected")
+                deploy.package(self.web_archive({name: b"forbidden"}), "expected")
+
+    def test_refuse_development_tools_before_connecting(self):
+        for name, data in [
+            ("tools/api.php", b""),
+            ("tools/automation-tool.php", b""),
+            ("app/api_client.php", b""),
+            ("static/automation.min.js", b""),
+            ("static/API.css", b""),
+            ("static/vendor/automation.js", b""),
+            ("app/tools.php", b"return ['api' => []];"),
+            ("app/tools.php", b'return ["automation" => []];'),
+            ("index.php", b'<a href="/tools/api/">API</a>'),
+            ("index.php", b'<a href="/?tool=automation">test</a>'),
+            ("app/tools.php", b"require '../dev-tools/api/index.php';"),
+            ("tools/split.php", b'data-source="tool:api"'),
+            ("static/split.js", b'"/tools/split/#tool=automation"'),
+            ("static/split.js", b'"/tools/automation/?panel=1"'),
+            ("static/split.js", b'"/cbt/automation/"'),
+            ("app/tools.php", b'"/cbt/automation/"'),
+        ]:
+            with self.subTest(name=name), self.assertRaisesRegex(deploy.StopDeployment, "운영 제외 도구"):
+                deploy.package(self.web_archive({name: data}), "expected")
+
+    def test_private_editor_cannot_be_bundled_as_a_public_asset(self):
+        for name, data in [("static/editor.js", b"const x = RossiScenario;"),
+                           ("app/cbt.php", b'<html data-mode="offline">')]:
+            with self.assertRaisesRegex(deploy.StopDeployment, "CBT"):
+                deploy.package(self.web_archive({name: data}), "expected")
+
+    def test_public_tools_and_solapi_allowed(self):
+        entries = {path: Path(path).read_bytes() for path in ("app/tools.php", "app/sms.php", "static/split.js")}
+        files = deploy.package(self.web_archive(entries), "expected")
+        for name, data in entries.items():
+            self.assertEqual(files[name], data)
 
 
 if __name__ == "__main__":

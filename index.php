@@ -3,6 +3,13 @@ declare(strict_types=1);
 
 require __DIR__ . '/app/auth.php';
 
+// A dedicated login, independent of the main dashboard, tool registry and split views.
+if (in_array(explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0], ['/cbt/automation', '/cbt/automation/'], true)) {
+    require __DIR__ . '/app/cbt.php';
+    rossi_cbt();
+    exit;
+}
+
 $requestedTool = trim((string) ($_GET['tool'] ?? ''));
 $auth = rossi_auth_gate($requestedTool === 'split');
 $status = (string) ($auth['status'] ?? 'setup');

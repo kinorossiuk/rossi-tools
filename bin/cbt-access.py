@@ -1,0 +1,128 @@
+"""Authorize one CBT enrollment or smoke-test the existing DEV password over HTTPS.
+
+The tag contains only SHA-256 of a random, single-use registration request. No input
+or credential is read from the command line or saved in the checkout.
+"""
+import hashlib
+import hmac
+import http.client
+from http.cookies import SimpleCookie
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import sys
+import time
+from urllib.parse import urlencode
+
+HOST = "rossiuk.xyz"
+ROUTE = "/cbt/automation/"
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def dev_credential():
+    folder = Path.home() / ".local/state/rossi-preview"
+    file = folder / "automation.auth"
+    for path, mode in [(folder, stat.S_IFDIR), (file, stat.S_IFREG)]:
+        info = path.lstat()
+        require(info.st_uid == os.getuid() and not info.st_mode & 0o077
+                and stat.S_IFMT(info.st_mode) == mode, "DEV 인증 경로 또는 권한 확인 필요")
+    require(info.st_nlink == 1 and info.st_size <= 128, "DEV 인증 파일 확인 필요")
+    match = re.fullmatch(r"scrypt:([0-9a-f]{32}):([0-9a-f]{64})", file.read_text().rstrip())
+    require(match, "자동화 DEV에서 먼저 비밀번호를 설정하세요.")
+    mac = hmac.digest(bytes.fromhex(match[2]), b"rossiuk.xyz/cbt/automation/v1", "sha256")
+    return match[1], mac.hex()
+
+
+def request(method, fields=None, headers=None):
+    conn = http.client.HTTPSConnection(HOST, timeout=15)
+    headers = {"Cache-Control": "no-store", **(headers or {})}
+    if fields:
+        headers.update({"Content-Type": "application/x-www-form-urlencoded", "Origin": "https://" + HOST})
+    try:
+        conn.request(method, ROUTE, urlencode(fields) if fields else None, headers)
+        response = conn.getresponse()
+        return response.status, response.headers, response.read(524288)
+    finally:
+        conn.close()
+
+
+def enroll(salt, credential):
+    # The random part prevents the public approval digest from serving as a password verifier.
+    registration = f"{secrets.token_hex(32)}:{salt}:{credential}"
+    approval = hashlib.sha256(registration.encode()).hexdigest()
+    print("CBT-Enrollment: " + approval, flush=True)
+    print("운영 배포의 일회성 승인 대기 중 (최대 30분)", flush=True)
+    header = {"X-Rossi-CBT-Enroll": approval}
+    deadline = time.monotonic() + 1800
+    while time.monotonic() < deadline:
+        try:
+            status, _, _ = request("HEAD", headers=header)
+        except (OSError, http.client.HTTPException):
+            status = None
+        if status == 204:
+            status, _, _ = request("POST", {"registration": registration}, header)
+            require(status == 204, "CBT 등록 요청 거부")
+            print("인증값 등록 요청 접수 완료", flush=True)
+            return
+        time.sleep(5)
+    raise SystemExit("CBT 등록 대기 시간 초과")
+
+
+def cookie(headers):
+    values = SimpleCookie()
+    for line in headers.get_all("Set-Cookie", []):
+        values.load(line)
+    item = values.get("ROSSICBTSESSID")
+    require(item and item["secure"] and item["httponly"] and item["path"] == ROUTE
+            and item["samesite"].lower() == "strict", "CBT 세션 보호 확인 실패")
+    return {"Cookie": "ROSSICBTSESSID=" + item.value}
+
+
+def csrf(body):
+    match = re.search(rb'name="csrf" value="([a-f0-9]{64})"', body)
+    require(match, "CBT 세션 검증값 확인 실패")
+    return match[1].decode()
+
+
+def verify(salt, credential, wait):
+    for _ in range(30 if wait else 1):
+        status, headers, page = request("GET")
+        if status == 200 and f'data-salt="{salt}"'.encode() in page:
+            break
+        if wait:
+            time.sleep(2)
+    else:
+        raise SystemExit("CBT 인증 설정이 DEV와 다르거나 사용 불가")
+    require(b'id="cbt-login"' in page and b'id="composer"' not in page, "로그인 화면 격리 확인 실패")
+    before = cookie(headers)
+    status, headers, _ = request("POST", {"action": "login", "csrf": csrf(page), "cbt_key": credential}, before)
+    require(status == 303 and headers.get("Location") == ROUTE, "CBT 로그인 실패. 재시도하지 않습니다.")
+    active = cookie(headers)
+    require(active != before, "CBT 세션 갱신 확인 실패")
+    status, headers, editor = request("GET", headers=active)
+    require(status == 200 and b'id="composer"' in editor and b'id="try-demo"' in editor
+            and b"@@NONCE@@" not in editor and b"no-store" in headers["Cache-Control"].encode()
+            and b'id="cbt-login"' not in editor, "인증 후 편집기 확인 실패")
+    status, _, _ = request("POST", {"action": "logout", "csrf": csrf(editor)}, active)
+    require(status == 303, "CBT 종료 실패")
+    status, _, page = request("GET", headers=active)
+    require(status == 200 and b'id="cbt-login"' in page and b'id="composer"' not in page, "종료한 세션 확인 실패")
+    print("CBT 운영 HTTPS 로그인, 편집기, 세션 갱신 및 로그아웃 검증 완료")
+
+
+if __name__ == "__main__":
+    require(sys.argv[1:] in (["--enroll"], ["--verify"]), "사용법: cbt-access.py --enroll | --verify")
+    try:
+        args = dev_credential()
+        initial = sys.argv[1] == "--enroll"
+        if initial:
+            enroll(*args)
+        verify(*args, wait=initial)
+    except Exception as error:
+        raise SystemExit("CBT 처리 중단 (" + type(error).__name__ + ")") from None

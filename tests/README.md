@@ -110,3 +110,23 @@ NODE_PATH=/tmp/portrait-browser-deps/node_modules PORTRAIT_QA_OUTPUT=/tmp/rossi-
 Set `CHROME_BIN` if Chrome is not installed at `/usr/bin/google-chrome`.
 Face-detector results depend on the named OpenCV version. Inspect the generated
 photos as well and check Kanana face detection and grouping on the real device.
+
+# Automation CBT checks
+
+Use a checkout containing the pinned automation feature commit. These checks
+use generated passwords and a disposable PHP server. They do not read DEV
+credentials or connect to production.
+
+```bash
+python3 -IB bin/build-cbt.py
+python3 -IB tests/cbt.py -b
+python3 -IB tests/deploy_iwinv.py -b
+NODE_PATH=/tmp/rossi-browser-deps/node_modules CHROME_BIN=/usr/bin/google-chrome node --test tests/cbt.cjs
+```
+
+Set `PHP_BIN` for a custom PHP CLI. With all three Playwright browsers installed,
+set `ENGINES=chromium,firefox,webkit`. The server tests verify one-time enrollment,
+rate limits, session isolation, expiry, logout, credential rotation and editor
+integrity. Browser tests use a Unicode password and check the login request,
+narrow layouts, the three-step demo, JSON export and cross-tab logout. Deployment
+tests use a local SFTP fixture, including failure and rollback cases.

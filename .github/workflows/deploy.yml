@@ -43,9 +43,15 @@ jobs:
         run: |
           set -euo pipefail
           for file in *.php app/*.php tools/*.php; do php -l "$file"; done
-          for file in static/*.js; do node --check "$file"; done
+          for file in static/*.js bin/cbt-session.js; do node --check "$file"; done
           sh tests/check-hosting-paths.sh
           /usr/bin/python3 -IB tests/deploy_iwinv.py -b
+      - name: 운영 환경 진입 전 공개 패키지 검사
+        if: steps.release.outputs.base != ''
+        run: |
+          sh bin/package-web.sh HEAD
+          /usr/bin/python3 -IB bin/build-cbt.py
+          /usr/bin/python3 -IB tests/cbt.py -b
 
   publish:
     needs: verify
@@ -72,9 +78,13 @@ jobs:
           test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)"
           base_sha=$(git rev-parse "refs/tags/$BASE^{commit}")
           release_sha=$(git rev-parse HEAD)
+          enrollment=$(git for-each-ref --format='%(contents:body)' "$GITHUB_REF" | sed -n 's/^CBT-Enrollment: //p')
+          [[ -z "$enrollment" || "$enrollment" =~ ^[0-9a-f]{64}$ ]]
+          /usr/bin/python3 -IB bin/build-cbt.py
           previous_zip=$(sh bin/package-web.sh "$base_sha")
           release_zip=$(sh bin/package-web.sh "$release_sha")
           {
+            echo "CBT_ENROLLMENT=$enrollment"
             echo "BASE_SHA=$base_sha"
             echo "RELEASE_SHA=$release_sha"
             echo "PREVIOUS_ZIP=$previous_zip"

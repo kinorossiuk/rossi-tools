@@ -1,0 +1,125 @@
+<?php
+declare(strict_types=1);
+if (!isset($csrf, $salt, $nonce, $blocked)) {
+    http_response_code(404);
+    exit;
+}
+?>
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="icon" href="data:,">
+  <title>자동화 CBT · ROSSI TOOLS</title>
+  <style nonce="<?= $nonce ?>">
+    :root { color-scheme:dark; font:16px/1.55 system-ui,sans-serif; background:#111310; color:#f5f3eb }
+    * { box-sizing:border-box }
+    body { margin:0; min-height:100vh; min-height:100svh; padding:clamp(22px,6vw,60px); display:grid; place-items:center }
+    main { width:min(100%,390px); min-width:0; word-break:keep-all }
+    header { display:flex; align-items:center; gap:14px; font-size:19px; font-weight:850; letter-spacing:-.045em }
+    header span,small { color:#d7ff5f }
+    small { border:1px solid #43532c; padding:2px 8px; font:600 12px/1.6 ui-monospace,monospace; letter-spacing:.06em }
+    h1 { font-size:clamp(29px,7.6vw,40px); line-height:1.2; margin:clamp(24px,7vh,48px) 0 12px; letter-spacing:-.06em }
+    p { color:#bcc4b6; font-size:15px; margin:0 }
+    form { display:grid; gap:10px; margin-top:32px }
+    label { font-size:14px; font-weight:650 }
+    input,button { width:100%; min-width:0; font:inherit; padding:13px 15px; border:1px solid #464d42; border-radius:0 }
+    input { color:#fff; background:#0c0e0c }
+    button { border-color:#d7ff5f; color:#10120f; font-weight:750; background:#d7ff5f; cursor:pointer; margin-top:4px }
+    button:hover { background:#e2ff83 }
+    button:disabled { cursor:wait; opacity:.7 }
+    :focus-visible { outline:2px solid #d7ff5f; outline-offset:3px }
+    #error { color:#ff9987; font-size:14px; margin-top:12px }
+    #error:empty { margin:0 }
+    footer { border-top:1px solid #363c33; margin-top:28px; padding-top:15px; color:#a6aca1; font-size:13px }
+  </style>
+</head>
+<body>
+<main>
+  <header><div>ROSSI<span>•</span>TOOLS</div><small>CBT</small></header>
+  <h1>자동화 작성 도구</h1>
+  <p>비공개 테스트에 참여하려면 자동화 DEV에서 사용하던 비밀번호를 입력하세요.</p>
+  <?php if (!$blocked): ?>
+  <form id="cbt-login" method="post" action="/cbt/automation/" data-salt="<?= $salt ?>">
+    <input type="hidden" name="action" value="login">
+    <input type="hidden" name="csrf" value="<?= $csrf ?>">
+    <label for="password">CBT 비밀번호</label>
+    <input type="password" id="password" autocomplete="current-password" maxlength="128" required autofocus aria-describedby="error">
+    <button type="submit" disabled>편집기 열기</button>
+    <noscript>비밀번호를 확인하려면 JavaScript를 켜 주세요.</noscript>
+  </form>
+  <?php endif; ?>
+  <p id="error" role="alert"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></p>
+  <footer>한 번 로그인하면 1시간 동안 사용할 수 있습니다.<br>편집한 시나리오는 종료 전에 JSON으로 저장하세요.</footer>
+</main>
+<?php if (!$blocked): ?>
+<script nonce="<?= $nonce ?>" src="/static/scrypt-3.0.1.js" integrity="sha384-P50LwVtK4JkjiY/Jl2JTPauGn+CwsK/6GLLFhUqTpMSt5Kfn9lbLQAkiPTbHdCHe"></script>
+<script nonce="<?= $nonce ?>">
+(() => {
+  'use strict';
+  // Notify peer tabs only after the server has confirmed there is no active session.
+  if (typeof BroadcastChannel === 'function') {
+    const channel = new BroadcastChannel('rossi-cbt');
+    channel.postMessage('logout');
+    channel.close();
+  }
+  const form = document.getElementById('cbt-login');
+  const password = document.getElementById('password');
+  const button = form.querySelector('button');
+  const error = document.getElementById('error');
+  if (!window.scrypt || !window.crypto?.subtle) {
+    error.textContent = '비밀번호 확인 기능을 불러오지 못했습니다. 브라우저를 새로고침해 주세요.';
+    return;
+  }
+  const encode = text => new TextEncoder().encode(text);
+  const salt = Uint8Array.from(form.dataset.salt.match(/../g), s => parseInt(s, 16));
+  // Use the library's scheduling hook so mobile browsers do not add a timer delay
+  // to every scrypt block. One short batch per message keeps the UI responsive.
+  if (typeof window.setImmediate !== 'function' && typeof MessageChannel === 'function') {
+    const channel = new MessageChannel();
+    const queue = [];
+    channel.port1.onmessage = () => queue.shift()();
+    window.setImmediate = fn => {
+      queue.push(fn);
+      channel.port2.postMessage(null);
+    };
+  }
+  button.disabled = false;
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    button.disabled = true;
+    button.textContent = '확인 중…';
+    error.textContent = '';
+    const bytes = encode(password.value);
+    password.value = '';
+    let derived;
+    try {
+      // Match the DEV KDF exactly. Only a site-specific credential crosses the network.
+      derived = await scrypt.scrypt(bytes, salt, 32768, 8, 3, 32);
+      const key = await crypto.subtle.importKey('raw', derived, { name:'HMAC', hash:'SHA-256' }, false, ['sign']);
+      const mac = await crypto.subtle.sign('HMAC', key, encode('rossiuk.xyz/cbt/automation/v1'));
+      const field = document.createElement('input');
+      field.type = 'hidden';
+      field.name = 'cbt_key';
+      field.value = Array.from(new Uint8Array(mac), b => b.toString(16).padStart(2, '0')).join('');
+      form.append(field);
+      form.submit();
+      field.remove();
+    } catch {
+      error.textContent = '비밀번호를 확인할 수 없습니다. 창을 새로고침한 뒤 다시 시도하세요.';
+      button.textContent = '편집기 열기';
+      button.disabled = false;
+    } finally {
+      bytes.fill(0);
+      if (derived) derived.fill(0);
+    }
+  });
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+})();
+</script>
+<?php endif; ?>
+</body>
+</html>
