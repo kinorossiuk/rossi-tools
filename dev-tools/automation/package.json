@@ -1,0 +1,13 @@
+{
+  "name": "rossi-automation-preview",
+  "private": true,
+  "scripts": { "start": "node start.cjs" },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "ipaddr.js": "2.5.0",
+    "playwright": "1.65.0",
+    "saxes": "6.0.0"
+  }
+}
