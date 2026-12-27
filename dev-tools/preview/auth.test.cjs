@@ -3,6 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { once } = require('node:events');
 const { createPreview } = require('./server.cjs');
 const { credentials } = require('./credentials.cjs');
 const { fixture } = require('./test-server.cjs');
@@ -16,6 +20,28 @@ async function login(response) {
 }
 
 const get = (branch, cookie = '', route = '') => fetch(branch.base + route, { headers: { cookie } });
+
+test('a missing sibling branch serves login only and ignores uncommitted sibling files', async t => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'rossi-single-branch-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  execFileSync('git', ['init', '--quiet', '--initial-branch=feature/automation-tool', repo]);
+  const preview = path.join(repo, 'dev-tools', 'preview');
+  fs.mkdirSync(preview, { recursive: true });
+  for (const file of ['server.cjs', 'service.cjs', 'pages.cjs', 'credentials.cjs', 'login.css']) {
+    fs.copyFileSync(path.join(__dirname, file), path.join(preview, file));
+  }
+  const sibling = path.join(repo, 'dev-tools', 'api');
+  fs.mkdirSync(sibling);
+  fs.writeFileSync(path.join(sibling, 'editor.html'), 'uncommitted');
+  fs.writeFileSync(path.join(sibling, 'editor.js'), 'uncommitted');
+  const server = require(path.join(preview, 'server.cjs')).createPreview('api', { directory: path.join(repo, 'state') });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/';
+  assert.match(await (await fetch(base)).text(), /action="login"/);
+  assert.equal((await fetch(base + 'assets/editor.js')).status, 404);
+});
 
 test('only the two feature branches can serve a preview, never a public file tree', async t => {
   assert.throws(() => createPreview('main'));

@@ -16,14 +16,16 @@ const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 
 function createPreview(name, { directory, now, renderScreen } = {}) {
   if (!Object.hasOwn(profiles, name)) throw new Error('검증할 기능 브랜치를 선택하세요.');
   const profile = profiles[name];
-  const ref = git('rev-parse', '--verify', 'refs/heads/' + profile.branch + '^{commit}');
   const folder = 'dev-tools/' + name;
   const checkedOut = git('branch', '--show-current') === profile.branch;
   let files;
   if (checkedOut) {
     files = diskEditor(path.join(repo, folder));
   } else {
-    const paths = git('ls-tree', '-r', '--name-only', ref, '--', folder).split('\n');
+    // A fresh clone may have only one local branch. Keep the other login
+    // available without reading its working files or a remote-tracking ref.
+    const ref = git('branch', '--list', '--format=%(objectname)', profile.branch);
+    const paths = ref ? git('ls-tree', '-r', '--name-only', ref, '--', folder).split('\n') : [];
     files = editorFiles(file => {
       const target = folder + '/' + file;
       if (paths.includes(target)) return execFileSync('git', ['-C', repo, 'show', ref + ':' + target]);
