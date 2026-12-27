@@ -4,7 +4,7 @@
 
 ## 삼성 DeX에서 먼저 해 보기
 
-1. **내 파일 → 다운로드**에서 **Rossi-Automation.html**을 JavaScript를 실행할 수 있는 브라우저로 여세요. HTML 뷰어에서 버튼이 동작하지 않으면 DeX의 데스크톱 브라우저에서 Ctrl+O로 파일을 여세요. Termux에서 Chromium을 사용하는 경우 공유 저장소 접근이 허용되어 있으면 `chromium /sdcard/Download/Rossi-Automation.html`로 열 수 있습니다.
+1. **내 파일 → 다운로드**에서 **Rossi-Automation.html**을 JavaScript를 실행할 수 있는 브라우저로 여세요. HTML 뷰어에서 버튼이 동작하지 않으면 DeX의 데스크톱 브라우저에서 Ctrl+O로 파일을 여세요. Termux에 공유 저장소 접근이 허용되어 있으면 Termux:X11의 XFCE 터미널에서 `chromium-browser file:///sdcard/Download/Rossi-Automation.html`로 열 수 있습니다. 실행 파일 이름이 `chromium`인 경우에는 명령의 첫 단어만 바꾸세요.
 2. **PC 웹 → 예시로 시작 → 예시 실행**을 누르세요. 주문 번호 입력, 조회 클릭, ‘조회 완료’ 문구 검증을 확인합니다. 3번 단계의 기대 문구를 바꿔 다시 실행하면 실패한 단계에서 멈춥니다.
 3. 창이 좁으면 상단의 **실행 환경**, **단계 작성**, **실행 순서**로 이동하세요. 실행 환경은 접을 수 있습니다. 단계 입력 중 **Ctrl+Enter**로 추가하거나 수정을 마치고 **Ctrl+S**로 현재 대상의 JSON을 저장하세요.
 4. 파일 저장이나 열기가 막히면 **JSON 텍스트**에서 현재 내용을 복사해 보관하세요. 다시 열 때는 저장해 둔 JSON을 붙여넣고 **편집기로 열기**를 누르세요. 복사가 차단되면 선택된 텍스트에서 Ctrl+C를 누르거나 길게 눌러 복사하세요.
