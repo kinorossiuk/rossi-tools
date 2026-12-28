@@ -1,6 +1,7 @@
 """Publish two reviewed Git archives through the production GitHub Actions job."""
 
 import base64
+from contextlib import closing
 import hashlib
 import http.client
 import json
@@ -118,19 +119,31 @@ def audit(sftp, old, new):
     return current
 
 
-def fetch(path, limit):
-    conn = http.client.HTTPSConnection(SITE, timeout=20)
-    try:
-        conn.request("GET", path, headers={"Cache-Control": "no-cache"})
-        result = conn.getresponse()
-        check(result.status == 200, f"HTTPS {path} 응답 {result.status}")
-        return result.headers, result.read(limit + 1)
-    finally:
-        conn.close()
+def fetch(conn, path, limit):
+    # Reuse TLS for each group of public checks. Retry only the interrupted GET.
+    for attempt in range(3):
+        phase = "연결"
+        try:
+            if conn.sock is None:
+                conn.connect()
+            phase = "요청 전송"
+            conn.request("GET", path, headers={"Cache-Control": "no-cache", "User-Agent": "ROSSI-Tools-Deployment/1.0"})
+            phase = "응답 헤더"
+            result = conn.getresponse()
+            check(result.status == 200, f"HTTPS {path} 응답 {result.status}")
+            phase = "응답 본문"
+            body = result.read(limit + 1)
+            check(len(body) <= limit, f"HTTPS {path} 응답 크기 초과")
+            return result.headers, body
+        except (TimeoutError, ConnectionError, http.client.IncompleteRead) as error:
+            conn.close()
+            if attempt == 2:
+                raise StopDeployment(f"HTTPS {path} {phase} 실패 ({type(error).__name__})") from None
+            time.sleep(4)
 
 
-def check_login(path, after=True):
-    headers, body = fetch(path, 65536)
+def check_login(conn, path, after):
+    headers, body = fetch(conn, path, 65536)
     policy = headers.get("Content-Security-Policy", "")
     check(b"ROSSI TOOLS / PRIVATE ACCESS" in body and b'type="password"' in body
           and headers.get_all("X-Frame-Options") == ["DENY"]
@@ -138,20 +151,13 @@ def check_login(path, after=True):
           and (not after or "frame-src 'none'" in policy), f"로그인 보호 확인 실패 {path}")
 
 
-def verify_site(changes):
-    for attempt in range(3):
-        try:
-            for path in ("/", "/tools/split/", "/tools/json/?panel=1"):
-                check_login(path)
-            for name, data in changes.items():
-                if name.endswith((".css", ".js")):
-                    _, content = fetch(f"/{name}?v={hashlib.sha256(data).hexdigest()[:12]}", len(data))
-                    check(content == data, f"HTTPS 파일 불일치 {name}")
-            return
-        except (OSError, http.client.HTTPException, StopDeployment):
-            if attempt == 2:
-                raise
-            time.sleep(4)
+def verify_site(conn, changes, after):
+    for path in ("/", "/tools/split/", "/tools/json/?panel=1"):
+        check_login(conn, path, after)
+    for name, data in changes.items():
+        if name.endswith((".css", ".js")):
+            _, content = fetch(conn, f"/{name}?v={hashlib.sha256(data).hexdigest()[:12]}", len(data))
+            check(content == data, f"HTTPS 파일 불일치 {name}")
 
 
 def rollback(sftp, stage, attempted, old, new):
@@ -269,21 +275,20 @@ class CbtRelease:
                 sftp.rename(str(self.path), str(stage / "cbt-editor.withdrawn"))
 
 
-def check_cbt_login():
-    # Retry only this unauthenticated GET. Never repeat SFTP or password enrollment.
-    for attempt in range(3):
-        try:
-            headers, body = fetch("/cbt/automation/", 32768)
-            break
-        except (TimeoutError, ConnectionError, http.client.IncompleteRead):
-            if attempt == 2:
-                raise
-            time.sleep(4)
+def check_cbt_login(conn):
+    headers, body = fetch(conn, "/cbt/automation/", 32768)
     policy = headers.get("Content-Security-Policy", "")
     check(b'id="cbt-login"' in body and b'type="password"' in body and b'id="composer"' not in body
           and headers.get_all("X-Frame-Options") == ["DENY"] and "frame-ancestors 'none'" in policy
           and "connect-src 'none'" in policy and "no-store" in headers.get("Cache-Control", ""),
           "CBT 전용 로그인 보호 확인 실패")
+
+
+def verify_https(changes, *, cbt, after=True):
+    with closing(http.client.HTTPSConnection(SITE, timeout=20)) as conn:
+        verify_site(conn, changes, after)
+        if cbt:
+            check_cbt_login(conn)
 
 
 def publish(sftp, old, new, stage, versions, cbt=None):
@@ -294,7 +299,7 @@ def publish(sftp, old, new, stage, versions, cbt=None):
     print("공개 파일과 보호 폴더 대조 중")
     already = audit(sftp, old, new)
     if already and not cbt:
-        verify_site(changes)
+        verify_https(changes, cbt=False)
         return f"이미 반영된 공개 파일 {len(new)}개와 HTTPS 확인 완료. 변경 없음."
 
     verify_changes = changes
@@ -341,10 +346,7 @@ def publish(sftp, old, new, stage, versions, cbt=None):
             phase = "CBT 등록 및 보호 파일 대조"
             cbt.activate(sftp, stage)
         phase = "HTTPS 검증"
-        verify_site(verify_changes)
-        if cbt:
-            phase = "HTTPS 검증 /cbt/automation/"
-            check_cbt_login()
+        verify_https(verify_changes, cbt=cbt is not None)
     except Exception as error:
         failed = rollback(sftp, stage, attempted, old, new)
         if cbt:
@@ -377,8 +379,8 @@ def run():
     for host in ("rossiweb.iwinv.net", SITE):
         addresses = socket.getaddrinfo(host, 22, socket.AF_INET, socket.SOCK_STREAM)
         check({a[4][0] for a in addresses} == {IP}, f"서버 IP 불일치 {host}")
-    check_login("/", after=False)
-    print("DNS 및 운영 로그인 화면 확인 완료")
+    verify_https({}, cbt="app/cbt.php" in previous and not cbt.enrollment, after=False)
+    print("DNS 및 기존 운영 경로 HTTPS 확인 완료")
     with socket.create_connection((IP, 22), timeout=10) as sock, paramiko.Transport(sock) as ssh:
         ssh.get_security_options().key_types = ("ssh-ed25519",)
         ssh.auth_timeout = 15

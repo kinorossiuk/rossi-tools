@@ -7,12 +7,46 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 spec = importlib.util.spec_from_file_location("deploy", "bin/deploy_iwinv.py")
 deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy)
+
+
+def page(body):
+    response = Mock(status=200, headers=HTTPMessage())
+    response.headers["Content-Security-Policy"] = "frame-ancestors 'none'; frame-src 'none'; connect-src 'none'"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Cache-Control"] = "no-store"
+    response.read.return_value = body
+    return response
+
+
+class HttpsTests(unittest.TestCase):
+    def test_preflight_and_release_reuse_tls_and_retry_the_interrupted_path(self):
+        login = page(b'ROSSI TOOLS / PRIVATE ACCESS <input type="password">')
+        gate = page(b'<form id="cbt-login"><input type="password"></form>')
+        for after in (False, True):
+            with patch.object(deploy.http.client, "HTTPSConnection") as create, patch.object(deploy.time, "sleep"):
+                conn = create.return_value
+                conn.getresponse.side_effect = [login, TimeoutError(), login, login, gate]
+                deploy.verify_https({}, cbt=True, after=after)
+            create.assert_called_once_with(deploy.SITE, timeout=20)
+            self.assertEqual([call.args[1] for call in conn.request.call_args_list],
+                             ["/", "/tools/split/", "/tools/split/", "/tools/json/?panel=1", "/cbt/automation/"])
+            self.assertEqual(conn.close.call_count, 2)
+
+    def test_login_protection_and_file_integrity_still_required(self):
+        login = page(b'ROSSI TOOLS / PRIVATE ACCESS <input type="password">')
+        conn = Mock()
+        conn.getresponse.side_effect = [login, login, login, page(b"mismatch")]
+        with self.assertRaisesRegex(deploy.StopDeployment, "파일 불일치"):
+            deploy.verify_site(conn, {"static/app.js": b"original"}, True)
+        conn.getresponse.side_effect = [page(b'<form id="cbt-login"><input type="password"><form id="composer">')]
+        with self.assertRaisesRegex(deploy.StopDeployment, "로그인 보호"):
+            deploy.check_cbt_login(conn)
 
 
 class LocalSFTP:
@@ -142,7 +176,7 @@ class DeployTests(unittest.TestCase):
     def test_unexpected_file_during_rollback_is_preserved(self):
         index = self.sftp.path(deploy.PUBLIC / "index.php")
 
-        def concurrent_change(_):
+        def concurrent_change(*_):
             index.write_bytes(b"xxx")
             raise TimeoutError
 
@@ -283,31 +317,25 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.sftp.path(cbt.path).read_bytes(), cbt.editor)
 
     def test_cbt_retries_only_transient_login_page_reads(self):
-        headers = HTTPMessage()
-        headers["Content-Security-Policy"] = "frame-ancestors 'none'; connect-src 'none'"
-        headers["X-Frame-Options"] = "DENY"
-        headers["Cache-Control"] = "no-store"
-        body = b'<form id="cbt-login"><input type="password"></form>'
-        with patch.object(deploy, "fetch", side_effect=[TimeoutError(), ConnectionResetError(),
-                                                       (headers, body)]) as fetch, \
-                patch.object(deploy.time, "sleep") as wait:
-            deploy.check_cbt_login()
-        self.assertEqual([call.args for call in fetch.call_args_list], [("/cbt/automation/", 32768)] * 3)
+        conn = Mock()
+        gate = page(b'<form id="cbt-login"><input type="password"></form>')
+        conn.getresponse.side_effect = [TimeoutError(), ConnectionResetError(), gate]
+        with patch.object(deploy.time, "sleep") as wait:
+            deploy.check_cbt_login(conn)
+        self.assertEqual([call.args for call in conn.request.call_args_list], [("GET", "/cbt/automation/")] * 3)
         self.assertEqual(wait.call_count, 2)
-        with patch.object(deploy, "fetch", return_value=(headers, body + b'<form id="composer">')) as fetch, \
-                self.assertRaisesRegex(deploy.StopDeployment, "로그인 보호"):
-            deploy.check_cbt_login()
-        fetch.assert_called_once()
 
     def test_repeated_cbt_timeouts_restore_previous_release(self):
         cbt = self.cbt("")
         deploy.put(self.sftp, cbt.login, self.cbt_record("2"), 0o600)
-        with patch.object(deploy, "fetch", side_effect=TimeoutError("private")) as fetch, \
+        conn = Mock(sock=None)
+        conn.connect.side_effect = TimeoutError("private")
+        with patch.object(deploy.http.client, "HTTPSConnection", return_value=conn), \
                 patch.object(deploy.time, "sleep"), \
-                self.assertRaisesRegex(deploy.StopDeployment, "HTTPS 검증 /cbt/automation/.*원본 복구") as error:
+                self.assertRaisesRegex(deploy.StopDeployment, "HTTPS 검증.* /cbt/automation/ 연결.*원본 복구") as error:
             self.cbt_publish(cbt)
         self.assertNotIn("private", str(error.exception))
-        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(conn.connect.call_count, 3)
         self.verify.assert_called_once()
         self.assert_original()
         self.assertFalse(self.sftp.path(cbt.path).exists())
