@@ -1,9 +1,9 @@
 <?php
 declare(strict_types=1);
 
-const ROSSI_CBT_EDITOR = '0de52ddd37318d24178d49785a41c1d9457303e8d881fc95a85dad7da68d4e85';
+const ROSSI_CBT_EDITOR = '965ded9f10cf48cc13a07b693384a9bf3e927b48e02888cb1c0bb4d6c1e3c1ed';
 const ROSSI_CBT_PATH = '/cbt/automation/';
-const ROSSI_CBT_SECONDS = 3600;
+const ROSSI_CBT_SECONDS = 24 * 60 * 60;
 
 function cbt_stop(int $status): never
 {
@@ -131,7 +131,9 @@ function rossi_cbt(): void
     }
     session_name('ROSSICBTSESSID');
     session_cache_limiter('');
-    session_set_cookie_params(['lifetime' => 0, 'path' => ROSSI_CBT_PATH,
+    $action = $method === 'POST' ? ($_POST['action'] ?? '') : '';
+    // Login rotates the ID. Later visits must not renew the one-day cookie.
+    session_set_cookie_params(['lifetime' => $action === 'login' ? ROSSI_CBT_SECONDS : 0, 'path' => ROSSI_CBT_PATH,
         'secure' => $secure, 'httponly' => true, 'samesite' => 'Strict']);
     if (!session_start(['save_path' => $sessions, 'use_strict_mode' => 1, 'use_only_cookies' => 1,
         'gc_maxlifetime' => ROSSI_CBT_SECONDS])) {
@@ -143,7 +145,6 @@ function rossi_cbt(): void
         cbt_redirect();
     }
     $csrf = $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
-    $action = $method === 'POST' ? ($_POST['action'] ?? '') : '';
     if ($method === 'POST' && (!is_string($_POST['csrf'] ?? null) || !hash_equals($csrf, $_POST['csrf']))) {
         cbt_stop(403);
     }

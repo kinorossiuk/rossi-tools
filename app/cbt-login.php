@@ -52,7 +52,7 @@ if (!isset($csrf, $salt, $nonce, $blocked)) {
   </form>
   <?php endif; ?>
   <p id="error" role="alert"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></p>
-  <footer>한 번 로그인하면 1시간 동안 사용할 수 있습니다.<br>편집한 시나리오는 종료 전에 JSON으로 저장하세요.</footer>
+  <footer>로그인 후 <?= intdiv(ROSSI_CBT_SECONDS, 3600) ?>시간 동안 이 브라우저에서 로그인이 유지됩니다.<br>창을 닫기 전에 JSON을 저장하고, 공용 기기에서는 CBT 종료를 눌러 주세요.</footer>
 </main>
 <?php if (!$blocked): ?>
 <script nonce="<?= $nonce ?>" src="/static/scrypt-3.0.1.js" integrity="sha384-P50LwVtK4JkjiY/Jl2JTPauGn+CwsK/6GLLFhUqTpMSt5Kfn9lbLQAkiPTbHdCHe"></script>

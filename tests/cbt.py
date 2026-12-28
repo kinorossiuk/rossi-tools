@@ -110,6 +110,7 @@ class CbtTests(unittest.TestCase):
         status, headers, page = self.fetch()
         self.assertEqual(status, 200)
         self.assertIn(b'id="cbt-login"', page)
+        self.assertIn("로그인 후 24시간".encode(), page)
         self.assertNotIn(b'id="composer"', page)
         self.assertNotIn(b'id="setup-download"', page)
         self.assertNotIn(b'winget install', page)
@@ -118,6 +119,7 @@ class CbtTests(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
         self.assertIn("no-store", headers["Cache-Control"])
         self.assertIn("path=" + ROUTE, headers["Set-Cookie"])
+        self.assertNotIn("max-age=", headers["Set-Cookie"].lower())
         return self.cookies(headers), access.csrf(page)
 
     def login(self):
@@ -125,6 +127,7 @@ class CbtTests(unittest.TestCase):
         status, headers, _ = self.fetch("POST", {"action": "login", "csrf": csrf, "cbt_key": self.key}, before)
         self.assertEqual(status, 303)
         self.assertEqual(headers["Location"], ROUTE)
+        self.assertIn("max-age=86400", headers["Set-Cookie"].lower())
         active = self.cookies(headers)
         self.assertNotEqual(before, active)
         self.assertIn(b'id="cbt-login"', self.fetch(headers=before)[2])
@@ -137,6 +140,28 @@ class CbtTests(unittest.TestCase):
         self.assertNotIn(self.key.encode(), page)
         self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])
         return active, access.csrf(page)
+
+    def test_one_day_absolute_expiry_survives_reopening_without_extension(self):
+        self.setup_access()
+        started = int(time.time())
+        active, _ = self.login()
+        path = self.root / "cbt-sessions" / ("sess_" + active["Cookie"].split("=")[1])
+        record = path.read_bytes()
+        deadline = int(re.search(rb"expires\|i:(\d+);", record)[1])
+        self.assertGreaterEqual(deadline, started + 86400)
+        self.assertLessEqual(deadline, int(time.time()) + 86400)
+        # Model a return visit in the last ten minutes without waiting a day.
+        near_end = int(time.time()) + 600
+        path.write_bytes(re.sub(rb"expires\|i:\d+;", f"expires|i:{near_end};".encode(), record))
+        status, headers, page = self.fetch(headers=active)
+        self.assertEqual(status, 200)
+        self.assertIsNone(headers.get("Set-Cookie"))
+        ttl = int(re.search(rb"Number\('(\d+)'\) \* 1000", page)[1])
+        self.assertTrue(590 <= ttl <= 600)
+        self.assertIn(f"expires|i:{near_end};".encode(), path.read_bytes())
+        path.write_bytes(re.sub(rb"expires\|i:\d+;", f"expires|i:{int(time.time())};".encode(), record))
+        self.assertEqual(self.fetch(headers=active)[0], 303)
+        self.assertIn(b'id="cbt-login"', self.fetch(headers=active)[2])
 
     def test_credential_helper_uses_only_initialized_private_dev_state(self):
         folder = self.root / ".local/state/rossi-preview"

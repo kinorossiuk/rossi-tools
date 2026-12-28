@@ -14,12 +14,17 @@
   const refresh = () => {
     const remaining = Math.ceil((deadline - Date.now()) / 60000);
     if (remaining <= 0) return leave();
-    label.textContent = 'CBT · ' + remaining + '분 남음';
+    const hours = Math.floor(remaining / 60);
+    const minutes = remaining % 60;
+    const duration = [hours && hours + '시간', minutes && minutes + '분'].filter(Boolean).join(' ');
+    label.textContent = 'CBT · ' + duration + ' 남음';
+    label.title = '로그인 만료 예정 ' + new Date(deadline).toLocaleString('ko-KR');
+    label.classList.toggle('expiring', remaining <= 5);
     if (remaining <= 5) {
       document.getElementById('intro').textContent = '곧 CBT가 종료됩니다. 작업을 JSON으로 저장하세요.';
     }
   };
-  document.getElementById('intro').textContent = '이 브라우저에서 시나리오를 작성하고 코드를 생성하세요. 종료 전에 JSON을 저장하세요.';
+  document.getElementById('intro').textContent = '창을 닫거나 새로고침하기 전에 JSON을 저장하세요.';
   refresh();
   setInterval(refresh, 30000);
   setTimeout(leave, Math.max(0, deadline - Date.now()));

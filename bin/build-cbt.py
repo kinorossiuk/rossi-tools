@@ -35,6 +35,18 @@ def section(text, start, stop, replacement):
 
 
 def cbt_page(page):
+    # The source button lives inside the empty list and disappears after step one.
+    start = '<button id="example">예시로 시작</button>'
+    run = '<button id="try-demo" hidden aria-haspopup="dialog" title="이 브라우저에서 내장 주문 조회 단계를 시험합니다">예시 실행</button>'
+    page = once(once(page, start, ''), run, '')
+    tools = '<div class="tools" role="group" aria-label="자동화 도구 선택">'
+    page = once(page, tools, '<div class="practice" role="group" aria-label="예시 연습">'
+                + start + run + '</div>\n        ' + tools)
+    page = once(page, 'PC 웹에서 <b>예시로 시작 → 예시 실행</b>을 누르면',
+                '상단에서 PC 웹을 고르고 <b>예시로 시작 → 예시 실행</b>을 누르면')
+    page = once(page, '다른 주소를 입력하면 예시 실행이 사라집니다.',
+                '다른 주소를 입력하면 예시 실행이 사라집니다. <b>내 작업으로</b>를 누르면 작성하던 내용이 돌아옵니다. '
+                '예시에서 바꾼 내용은 이 탭의 예시에만 남습니다.')
     settings = '<div class="fields" id="settings">'
     page = once(page, settings, settings + "\n" + fragment("environment.html"))
     page = section(page, '<label class="wide">시작 URL', '<div class="wide screen-start" id="screen-start"',
@@ -52,6 +64,15 @@ def cbt_page(page):
 
 def cbt_scripts(editor):
     # The pinned editor owns draft changes, validation, code generation and file downloads.
+    editor = section(editor, "  function activate(config, replacement) {",
+                     "    const current = draft.config;", fragment("examples.js")
+                     + "\n  function activate(config, replacement, store = drafts) {\n"
+                     + "    draft = selectDraft(config, replacement, store);\n")
+    editor = once(editor, "if (!canReplace(config, '예시로 바꿀까요?')) return;",
+                  "if (switchExample(config)) return;")
+    editor = once(editor, "activate(config, example);", "activate(config, example, examples);")
+    editor = once(editor, "if (canReplace(config, '초기화할까요?')) {",
+                  "if (resetExample(config)) return;\n    if (canReplace(config, '초기화할까요?')) {")
     hook = "    setOptions(byId('action'), actionTypes(current)"
     editor = once(editor, hook, "    RossiCBT.activate(draft);\n" + hook)
     editor = once(editor, "draft.config[target.name] = target.value;",

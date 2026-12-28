@@ -104,6 +104,52 @@ async function checkUrls(page, example) {
   assert.equal(await page.inputValue('#start-url'), path);
 }
 
+async function checkPractice(page, screenshot) {
+  // An existing scenario, unfinished form and a code preview used to hide the entry point.
+  const path = await page.inputValue('#start-url');
+  const steps = await page.locator('#steps li').allInnerTexts();
+  await page.fill('#selector', '#still-editing');
+  await page.click('#preview');
+  assert.equal(await page.isVisible('#empty'), false);
+  assert.equal(await page.isVisible('#example'), true);
+  await page.click('#example');
+  assert.equal(await page.textContent('#example'), '내 작업으로');
+  assert.equal(await page.inputValue('#start-url'), 'rossi-demo.test/');
+  assert.equal(await page.isVisible('#try-demo'), true);
+  await page.fill('#selector', '#example-only');
+  for (const width of [320, 390, 656, 740, 960, 1024, 1280]) {
+    await page.setViewportSize({width, height: 520});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    for (const id of ['#mode', '#example', '#try-demo']) {
+      const box = await page.locator(id).boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= 520,
+        id + ' visible at ' + width);
+    }
+    if (width === 390 || width === 740) await screenshot('practice-' + width);
+  }
+  await page.setViewportSize({width:1280, height:632});
+  await page.click('#example');
+  assert.equal(await page.inputValue('#url-protocol'), 'http://');
+  assert.equal(await page.inputValue('#start-url'), path);
+  assert.deepEqual(await page.locator('#steps li').allInnerTexts(), steps);
+  assert.equal(await page.inputValue('#selector'), '#still-editing');
+  assert.equal(await page.textContent('#example'), '예시로 시작');
+  await page.click('#example');
+  assert.equal(await page.inputValue('#selector'), '#example-only');
+  await page.click('[data-tool=appium]');
+  assert.equal(await page.textContent('#example'), '예시로 시작');
+  await page.click('#example');
+  assert.equal(await page.isVisible('#try-demo'), false);
+  await page.click('#example');
+  assert.equal(await page.inputValue('#start-url'), 'mobile.test/path');
+  await page.click('[data-tool=playwright]');
+  assert.equal(await page.inputValue('#start-url'), path);
+  await page.click('#example');
+  await page.click('#reset');
+  assert.equal(await page.inputValue('#start-url'), path);
+  assert.deepEqual(await page.locator('#steps li').allInnerTexts(), steps);
+}
+
 async function checkGuide(page, screenshot) {
   const hosts = {
     dex: ['DeX', 'dex.sh'], mac: ['macOS', 'macos.command'], win: ['Windows', 'windows.cmd'],
@@ -223,6 +269,11 @@ for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
     await page.click('#cbt-login button');
     await page.waitForSelector('#composer');
     assert.equal(loginCount, 2);
+    assert.equal(await page.textContent('#mode'), 'CBT · 24시간 남음');
+    const cookie = (await ctx.cookies(url)).find(item => item.name === 'ROSSICBTSESSID');
+    const lifetime = cookie.expires - Date.now() / 1000;
+    assert.ok(lifetime > 86370 && lifetime <= 86405);
+    assert.ok(cookie.httpOnly && cookie.sameSite === 'Strict');
     assert.equal(await page.inputValue('#url-protocol'), 'https://');
     assert.equal(await page.inputValue('#start-url'), '');
     await screenshot('editor');
@@ -231,6 +282,7 @@ for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     }
     await page.click('#example');
+    await screenshot('practice');
     await page.click('#try-demo');
     await page.waitForFunction(() => document.querySelector('#demo-result').textContent.includes('모두 통과'));
     assert.equal(await page.locator('#demo-steps li').count(), 3);
@@ -241,6 +293,7 @@ for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
     assert.equal(scenario.steps.length, 3);
     assert.equal(await page.isVisible('#screen-start'), false);
     await checkUrls(page, scenario);
+    await checkPractice(page, screenshot);
     await checkGuide(page, screenshot);
     await page.click('#device-open');
     assert.equal(await page.isVisible('#screen-connect'), false);
@@ -249,6 +302,18 @@ for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
     other.setDefaultTimeout(10000);
     await other.goto(url);
     await other.waitForSelector('#composer');
+    const remaining = await other.evaluate(() => {
+      const now = Date.now;
+      const labels = [1, 60, 1430, 1435].map(minutes => {
+        Date.now = () => now() + minutes * 60000;
+        document.dispatchEvent(new Event('visibilitychange'));
+        return document.getElementById('mode').textContent;
+      });
+      Date.now = now;
+      return labels;
+    });
+    assert.deepEqual(remaining, ['CBT · 23시간 59분 남음', 'CBT · 23시간 남음',
+      'CBT · 10분 남음', 'CBT · 5분 남음']);
     assert.equal(await other.inputValue('#host'), 'mac');
     assert.equal(await other.inputValue('#start-url'), '');
     await page.click('.logout button');

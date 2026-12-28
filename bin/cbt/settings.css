@@ -1,3 +1,37 @@
+.practice { display:flex; align-items:center; margin-left:auto; gap:8px }
+.practice button { white-space:nowrap; min-height:42px }
+#example { margin:0; border-color:#627348 }
+#try-demo { background:var(--acid); color:var(--bg); font-weight:750 }
+#try-demo:enabled:hover { background:#e4ff93 }
+#mode { display:inline-block; white-space:nowrap; letter-spacing:0 }
+#mode.expiring { color:var(--danger) }
+@media (min-width:656px) and (max-width:840px) {
+  .topbar { gap:7px }
+  .brand { font-size:16px }
+  .files svg { display:none }
+  .files button { padding-inline:5px; font-size:12px }
+  #mode { padding-left:7px; font-size:10px }
+}
+@media (min-width:740px) and (max-width:1060px) {
+  .intro { gap:10px }
+  .intro .title p,.tools span { display:none }
+  .practice button { padding-inline:9px }
+}
+@media (min-width:740px) and (max-width:850px) {
+  .tabs { gap:10px }
+  .tabs svg { display:none }
+  .tabs button[aria-pressed],.tabs #reset { font-size:13px }
+}
+@media (max-width:739px) {
+  .intro { gap:12px; margin-top:16px }
+  .practice { width:100%; order:1 }
+  .practice button { flex:1 }
+}
+@media (max-width:365px) {
+  .tabs { gap:8px }
+  .tabs button[aria-pressed],.tabs #reset { font-size:12px }
+  .tabs #reset { padding-inline:2px }
+}
 .host-row,.url-field { display:grid; align-items:center; min-width:0 }
 .host-row { grid-template-columns:auto minmax(0,1fr) auto; gap:8px 12px; padding-bottom:12px; border-bottom:1px solid var(--line) }
 #setup-open { color:var(--acid); border-color:#54643e; align-self:stretch; padding-inline:12px }
@@ -63,6 +97,5 @@
   .local { font-size:10px; letter-spacing:0; margin-left:0; padding-left:5px }
   .logout button { padding-inline:5px; font-size:12px }
   .exports .buttons { display:grid; grid-template-columns:1fr 1.15fr; gap:6px }
-  #try-demo { grid-column:1/-1 }
   .exports .buttons svg { display:none }
 }
