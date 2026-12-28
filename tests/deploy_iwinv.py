@@ -1,6 +1,7 @@
 """Offline tests for the deploy workflow. No production credentials or SSH required."""
 
 import hashlib
+from http.client import HTTPMessage
 import importlib.util
 import json
 from pathlib import Path
@@ -280,6 +281,37 @@ class DeployTests(unittest.TestCase):
         verify.assert_called_once()
         self.assertEqual(self.sftp.path(cbt.login).read_bytes(), self.cbt_record("2"))
         self.assertEqual(self.sftp.path(cbt.path).read_bytes(), cbt.editor)
+
+    def test_cbt_retries_only_transient_login_page_reads(self):
+        headers = HTTPMessage()
+        headers["Content-Security-Policy"] = "frame-ancestors 'none'; connect-src 'none'"
+        headers["X-Frame-Options"] = "DENY"
+        headers["Cache-Control"] = "no-store"
+        body = b'<form id="cbt-login"><input type="password"></form>'
+        with patch.object(deploy, "fetch", side_effect=[TimeoutError(), ConnectionResetError(),
+                                                       (headers, body)]) as fetch, \
+                patch.object(deploy.time, "sleep") as wait:
+            deploy.check_cbt_login()
+        self.assertEqual([call.args for call in fetch.call_args_list], [("/cbt/automation/", 32768)] * 3)
+        self.assertEqual(wait.call_count, 2)
+        with patch.object(deploy, "fetch", return_value=(headers, body + b'<form id="composer">')) as fetch, \
+                self.assertRaisesRegex(deploy.StopDeployment, "로그인 보호"):
+            deploy.check_cbt_login()
+        fetch.assert_called_once()
+
+    def test_repeated_cbt_timeouts_restore_previous_release(self):
+        cbt = self.cbt("")
+        deploy.put(self.sftp, cbt.login, self.cbt_record("2"), 0o600)
+        with patch.object(deploy, "fetch", side_effect=TimeoutError("private")) as fetch, \
+                patch.object(deploy.time, "sleep"), \
+                self.assertRaisesRegex(deploy.StopDeployment, "HTTPS 검증 /cbt/automation/.*원본 복구") as error:
+            self.cbt_publish(cbt)
+        self.assertNotIn("private", str(error.exception))
+        self.assertEqual(fetch.call_count, 3)
+        self.verify.assert_called_once()
+        self.assert_original()
+        self.assertFalse(self.sftp.path(cbt.path).exists())
+        self.assertEqual(self.sftp.path(cbt.login).read_bytes(), self.cbt_record("2"))
 
     def web_archive(self, extra):
         path = self.sftp.root / "test.zip"

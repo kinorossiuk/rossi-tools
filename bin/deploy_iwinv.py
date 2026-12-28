@@ -270,7 +270,15 @@ class CbtRelease:
 
 
 def check_cbt_login():
-    headers, body = fetch("/cbt/automation/", 32768)
+    # Retry only this unauthenticated GET. Never repeat SFTP or password enrollment.
+    for attempt in range(3):
+        try:
+            headers, body = fetch("/cbt/automation/", 32768)
+            break
+        except (TimeoutError, ConnectionError, http.client.IncompleteRead):
+            if attempt == 2:
+                raise
+            time.sleep(4)
     policy = headers.get("Content-Security-Policy", "")
     check(b'id="cbt-login"' in body and b'type="password"' in body and b'id="composer"' not in body
           and headers.get_all("X-Frame-Options") == ["DENY"] and "frame-ancestors 'none'" in policy
@@ -335,6 +343,7 @@ def publish(sftp, old, new, stage, versions, cbt=None):
         phase = "HTTPS 검증"
         verify_site(verify_changes)
         if cbt:
+            phase = "HTTPS 검증 /cbt/automation/"
             check_cbt_login()
     except Exception as error:
         failed = rollback(sftp, stage, attempted, old, new)
