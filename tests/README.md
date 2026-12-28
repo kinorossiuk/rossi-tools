@@ -111,9 +111,9 @@ Set `CHROME_BIN` if Chrome is not installed at `/usr/bin/google-chrome`.
 Face-detector results depend on the named OpenCV version. Inspect the generated
 photos as well and check Kanana face detection and grouping on the real device.
 
-# Automation CBT checks
+# Private CBT checks
 
-Use a checkout containing the pinned automation feature commit, Node.js, Bash
+Use a checkout containing the pinned automation and API feature commits, Node.js, Bash
 and PHP. The builder adds the URL and OS controls from `bin/cbt/` to the private
 editor. It leaves the feature checkout and offline build untouched. These checks
 use generated passwords and a disposable PHP server. They do not read DEV
@@ -121,13 +121,16 @@ credentials or connect to production.
 
 ```bash
 python3 -IB bin/build-cbt.py
+python3 -IB bin/build-cbt-download.py
 python3 -IB tests/cbt.py -b
 python3 -IB tests/deploy_iwinv.py -b
 NODE_PATH=/tmp/rossi-browser-deps/node_modules CHROME_BIN=/usr/bin/google-chrome node --test tests/cbt.cjs
 ```
 
 Set `PHP_BIN` for a custom PHP CLI. With all three Playwright browsers installed,
-set `ENGINES=chromium,firefox,webkit`. The server tests verify one-time enrollment,
+set `ENGINES=chromium,firefox,webkit`. The API checks compare the authenticated
+download with the local ZIP, check session and guide isolation, and reject expired
+sessions and modified archives. The server tests verify one-time enrollment,
 rate limits, session isolation, expiry, logout, credential rotation and editor
 integrity. They check the inlined JavaScript and shell syntax. Browser tests
 cover URL pasting and protocol changes, per-target drafts, JSON round trips,

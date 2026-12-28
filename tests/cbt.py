@@ -22,6 +22,15 @@ ROUTE = access.ROUTE
 
 
 class EditorBuildTests(unittest.TestCase):
+    def test_api_download_template_and_local_only_zip(self):
+        page = Path("tmp/cbt-api.html").read_text(encoding="utf-8")
+        self.assertIn(hashlib.sha256(Path("tmp/Rossi-API.zip").read_bytes()).hexdigest(), page)
+        self.assertEqual(page.count('action="/cbt/api/"'), 2)
+        self.assertEqual(page.count('name="csrf" value="@@CSRF@@"'), 2)
+        self.assertNotIn('action="/cbt/automation/"', page)
+        for script in re.findall(r'<script nonce="@@NONCE@@">(.*?)</script>', page, re.S):
+            subprocess.run(["node", "--check", "-"], input=script, text=True, check=True)
+
     def test_inline_scripts_and_installer_syntax(self):
         page = Path("tmp/cbt-editor.html").read_text(encoding="utf-8")
         scripts = re.findall(r'<script nonce="@@NONCE@@">(.*?)</script>', page, re.S)
@@ -140,6 +149,105 @@ class CbtTests(unittest.TestCase):
         self.assertNotIn(self.key.encode(), page)
         self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])
         return active, access.csrf(page)
+
+    def api(self, *args, **kwargs):
+        return self.fetch(*args, route=access.API_ROUTE, **kwargs)
+
+    def setup_api(self):
+        page = Path("tmp/cbt-api.html").read_bytes()
+        self.archive = Path("tmp/Rossi-API.zip").read_bytes()
+        self.zip_path = self.root / ("cbt-api-" + hashlib.sha256(self.archive).hexdigest() + ".zip")
+        self.private(self.root / ("cbt-api-" + hashlib.sha256(page).hexdigest() + ".html"), page)
+        self.private(self.zip_path, self.archive)
+        folder = self.root / ".local/state/rossi-preview"
+        folder.mkdir(mode=0o700, parents=True)
+        self.private(folder / "api.auth", self.synthetic_dev)
+        with patch.object(Path, "home", return_value=self.root), patch.object(access, "ROUTE", access.API_ROUTE):
+            salt, self.api_key = access.dev_credential()
+        self.assertFalse(self.key == self.api_key)
+        registration = f"{secrets.token_hex(32)}:{salt}:{self.api_key}"
+        ticket = hashlib.sha256(registration.encode()).hexdigest()
+        headers = {"X-Rossi-CBT-Enroll": ticket}
+        self.private(self.root / ("cbt-api-allow-" + ticket), ticket.encode())
+        self.assertEqual(self.fetch("HEAD", headers=headers)[0], 404)
+        self.assertEqual(self.api("HEAD", headers=headers)[0], 204)
+        self.assertEqual(self.api("POST", {"registration": registration}, headers)[0], 204)
+        self.assertEqual(self.api("HEAD", headers=headers)[0], 404)
+        (self.root / ("cbt-api-request-" + ticket)).rename(self.root / "cbt-api-login")
+
+    def api_login(self):
+        status, headers, page = self.api()
+        self.assertEqual(status, 200)
+        self.assertIn(b'action="/cbt/api/"', page)
+        self.assertNotIn(b'Rossi-API.zip', page)
+        self.assertIn(b'rossiuk.xyz/cbt/api/v1', page)
+        before = self.cookies(headers)
+        status, headers, _ = self.api("POST", {"action": "login", "csrf": access.csrf(page),
+                                           "cbt_key": self.api_key}, before)
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], access.API_ROUTE)
+        self.assertIn("path=/cbt/api/", headers["Set-Cookie"])
+        self.assertIn("max-age=86400", headers["Set-Cookie"].lower())
+        active = self.cookies(headers)
+        self.assertNotEqual(before, active)
+        self.assertTrue(active["Cookie"].startswith("ROSSIAPICBTSESSID="))
+        status, headers, page = self.api(headers=active)
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="download"', page)
+        self.assertNotIn(b'@@', page)
+        self.assertNotIn(b'id="composer"', page)
+        self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])
+        return active, access.csrf(page)
+
+    def test_api_authentication_download_and_logout(self):
+        self.assertEqual(self.api()[0], 503)
+        self.setup_api()
+        self.assertEqual(self.fetch(route="/cbt/api")[1]["Location"], access.API_ROUTE)
+        _, headers, page = self.api()
+        form = {"action": "download", "csrf": access.csrf(page)}
+        self.assertEqual(self.api("POST", form, self.cookies(headers))[0], 403)
+        active, csrf = self.api_login()
+        self.assertEqual(self.api("POST", form, active)[0], 403)
+        form["csrf"] = csrf
+        self.assertEqual(self.api("POST", form, {**active, "Origin": "https://other.test"})[0], 403)
+        status, headers, data = self.api("POST", form, active)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), "application/zip")
+        self.assertEqual(headers["Content-Disposition"], 'attachment; filename="Rossi-API.zip"')
+        self.assertIn("no-store", headers["Cache-Control"])
+        self.assertTrue(data == self.archive)
+        self.assertEqual(self.api("POST", {"action": "logout", "csrf": csrf}, active)[0], 303)
+        self.assertEqual(self.api("POST", form, active)[0], 403)
+        self.assertIn(b'id="cbt-login"', self.api(headers=active)[2])
+
+    def test_api_does_not_share_password_attempts_or_sessions_with_automation(self):
+        self.setup_access()
+        self.setup_api()
+        auto, auto_csrf = self.login()
+        _, headers, page = self.api(headers=auto)
+        self.assertIn(b'id="cbt-login"', page)
+        self.assertEqual(self.api("POST", {"action": "login", "csrf": access.csrf(page),
+                                           "cbt_key": self.key}, self.cookies(headers))[0], 401)
+        self.assertFalse(list((self.root / "cbt-attempts").glob("*.json")))
+        api, _ = self.api_login()
+        self.assertIn(b'id="cbt-login"', self.fetch(headers=api)[2])
+        self.assertIn(b'PRIVATE ACCESS', self.fetch(headers=api, route="/")[2])
+        self.assertEqual(self.fetch("POST", {"action": "download", "csrf": auto_csrf}, auto)[0], 403)
+        self.assertIn(b'id="composer"', self.fetch(headers=auto)[2])
+
+    def test_api_expiry_and_tampered_artifacts_fail_closed(self):
+        self.setup_api()
+        active, csrf = self.api_login()
+        form = {"action": "download", "csrf": csrf}
+        self.zip_path.chmod(0o644)
+        self.assertEqual(self.api("POST", form, active)[0], 503)
+        self.private(self.zip_path, self.archive[:-1])
+        self.assertEqual(self.api("POST", form, active)[0], 503)
+        self.private(self.zip_path, self.archive)
+        path = self.root / "cbt-api-sessions" / ("sess_" + active["Cookie"].split("=")[1])
+        path.write_bytes(re.sub(rb"expires\|i:\d+;", b"expires|i:1;", path.read_bytes()))
+        self.assertEqual(self.api("POST", form, active)[0], 303)
+        self.assertIn(b'id="cbt-login"', self.api(headers=active)[2])
 
     def test_one_day_absolute_expiry_survives_reopening_without_extension(self):
         self.setup_access()

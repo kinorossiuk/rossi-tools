@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 
 HOST = "rossiuk.xyz"
 ROUTE = "/cbt/automation/"
+API_ROUTE = "/cbt/api/"
 
 
 def require(ok, message):
@@ -27,15 +28,15 @@ def require(ok, message):
 
 def dev_credential():
     folder = Path.home() / ".local/state/rossi-preview"
-    file = folder / "automation.auth"
+    file = folder / ("api.auth" if ROUTE == API_ROUTE else "automation.auth")
     for path, mode in [(folder, stat.S_IFDIR), (file, stat.S_IFREG)]:
         info = path.lstat()
         require(info.st_uid == os.getuid() and not info.st_mode & 0o077
                 and stat.S_IFMT(info.st_mode) == mode, "DEV 인증 경로 또는 권한 확인 필요")
     require(info.st_nlink == 1 and info.st_size <= 128, "DEV 인증 파일 확인 필요")
     match = re.fullmatch(r"scrypt:([0-9a-f]{32}):([0-9a-f]{64})", file.read_text().rstrip())
-    require(match, "자동화 DEV에서 먼저 비밀번호를 설정하세요.")
-    mac = hmac.digest(bytes.fromhex(match[2]), b"rossiuk.xyz/cbt/automation/v1", "sha256")
+    require(match, "해당 DEV에서 먼저 비밀번호를 설정하세요.")
+    mac = hmac.digest(bytes.fromhex(match[2]), (HOST + ROUTE + "v1").encode(), "sha256")
     return match[1], mac.hex()
 
 
@@ -47,7 +48,7 @@ def request(method, fields=None, headers=None):
     try:
         conn.request(method, ROUTE, urlencode(fields) if fields else None, headers)
         response = conn.getresponse()
-        return response.status, response.headers, response.read(524288)
+        return response.status, response.headers, response.read(1024 * 1024 + 1)
     finally:
         conn.close()
 
@@ -56,7 +57,8 @@ def enroll(salt, credential):
     # The random part prevents the public approval digest from serving as a password verifier.
     registration = f"{secrets.token_hex(32)}:{salt}:{credential}"
     approval = hashlib.sha256(registration.encode()).hexdigest()
-    print("CBT-Enrollment: " + approval, flush=True)
+    marker = "CBT-API-Enrollment" if ROUTE == API_ROUTE else "CBT-Enrollment"
+    print(marker + ": " + approval, flush=True)
     print("운영 배포의 일회성 승인 대기 중 (최대 30분)", flush=True)
     header = {"X-Rossi-CBT-Enroll": approval}
     deadline = time.monotonic() + 1800
@@ -78,10 +80,11 @@ def cookie(headers):
     values = SimpleCookie()
     for line in headers.get_all("Set-Cookie", []):
         values.load(line)
-    item = values.get("ROSSICBTSESSID")
+    name = "ROSSIAPICBTSESSID" if ROUTE == API_ROUTE else "ROSSICBTSESSID"
+    item = values.get(name)
     require(item and item["secure"] and item["httponly"] and item["path"] == ROUTE
             and item["samesite"].lower() == "strict", "CBT 세션 보호 확인 실패")
-    return {"Cookie": "ROSSICBTSESSID=" + item.value}
+    return {"Cookie": name + "=" + item.value}
 
 
 def csrf(body):
@@ -99,28 +102,46 @@ def verify(salt, credential, wait):
             time.sleep(2)
     else:
         raise SystemExit("CBT 인증 설정이 DEV와 다르거나 사용 불가")
-    require(b'id="cbt-login"' in page and b'id="composer"' not in page, "로그인 화면 격리 확인 실패")
+    require(b'id="cbt-login"' in page and b'id="composer"' not in page and b'id="download"' not in page
+            and f'action="{ROUTE}"'.encode() in page, "로그인 화면 격리 확인 실패")
     before = cookie(headers)
     status, headers, _ = request("POST", {"action": "login", "csrf": csrf(page), "cbt_key": credential}, before)
     require(status == 303 and headers.get("Location") == ROUTE, "CBT 로그인 실패. 재시도하지 않습니다.")
     active = cookie(headers)
     require(active != before, "CBT 세션 갱신 확인 실패")
+    require("max-age=86400" in headers.get("Set-Cookie", "").lower(), "CBT 24시간 세션 확인 실패")
     status, headers, editor = request("GET", headers=active)
-    require(status == 200 and b'id="composer"' in editor and b'id="try-demo"' in editor
+    require(status == 200 and (b'id="download"' in editor if ROUTE == API_ROUTE
+                               else b'id="composer"' in editor and b'id="try-demo"' in editor)
             and b"@@NONCE@@" not in editor and b"no-store" in headers["Cache-Control"].encode()
-            and b'id="cbt-login"' not in editor, "인증 후 편집기 확인 실패")
-    status, _, _ = request("POST", {"action": "logout", "csrf": csrf(editor)}, active)
-    require(status == 303, "CBT 종료 실패")
+            and b'id="cbt-login"' not in editor, "인증 후 CBT 화면 확인 실패")
+    try:
+        if ROUTE == API_ROUTE:
+            expected = Path("tmp/Rossi-API.zip").read_bytes()
+            status, headers, data = request("POST", {"action": "download", "csrf": csrf(editor)}, active)
+            require(status == 200 and data == expected and hashlib.sha256(data).hexdigest().encode() in editor
+                    and headers.get_content_type() == "application/zip"
+                    and headers.get("Content-Disposition") == 'attachment; filename="Rossi-API.zip"'
+                    and "no-store" in headers.get("Cache-Control", ""), "API 실행판 다운로드 대조 실패")
+            print("API CBT 인증 후 다운로드, 파일 이름 및 ZIP 전체 일치", flush=True)
+    finally:
+        status, _, _ = request("POST", {"action": "logout", "csrf": csrf(editor)}, active)
+        require(status == 303, "CBT 종료 실패")
     status, _, page = request("GET", headers=active)
-    require(status == 200 and b'id="cbt-login"' in page and b'id="composer"' not in page, "종료한 세션 확인 실패")
-    print("CBT 운영 HTTPS 로그인, 편집기, 세션 갱신 및 로그아웃 검증 완료")
+    require(status == 200 and b'id="cbt-login"' in page and b'id="composer"' not in page
+            and b'id="download"' not in page, "종료한 세션 확인 실패")
+    print("CBT 운영 HTTPS 로그인, 24시간 세션 갱신 및 로그아웃 검증 완료")
 
 
 if __name__ == "__main__":
-    require(sys.argv[1:] in (["--enroll"], ["--verify"]), "사용법: cbt-access.py --enroll | --verify")
+    options = sys.argv[1:]
+    if options[:1] == ["--api"]:
+        ROUTE = API_ROUTE
+        options = options[1:]
+    require(options in (["--enroll"], ["--verify"]), "사용법: cbt-access.py [--api] --enroll | --verify")
     try:
         args = dev_credential()
-        initial = sys.argv[1] == "--enroll"
+        initial = options[0] == "--enroll"
         if initial:
             enroll(*args)
         verify(*args, wait=initial)

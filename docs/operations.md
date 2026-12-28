@@ -146,6 +146,16 @@ git ls-remote origin refs/heads/main "refs/tags/$release" "refs/tags/$release^{}
 - 같은 태그의 `verify`와 **`publish`가 모두 성공**했는지 확인합니다. [운영 홈](https://rossiuk.xyz/), `/tools/split/`, `/tools/json/?panel=1`의 비로그인 응답과 변경된 정적 파일을 확인하고, 변경한 기능의 실제 경로도 별도로 점검합니다.
 - 교체나 검증에 실패하면 같은 연결에서 기존 파일을 복원하고 추가한 파일을 회수합니다. 연결이 끊기거나 다른 변경이 발견되면 재시도 전에 실행 로그와 백업의 `manifest.json`으로 복구 상태를 확인합니다.
 
+### API 검증 실행판 비공개 배포
+
+전용 주소 `/cbt/api/`에서 API DEV 비밀번호로 로그인한 뒤 **실행 ZIP 받기**를 누릅니다. CBT 세션은 로그인 후 24시간 동안 유효합니다. 운영 대시보드와 자동화 CBT의 로그인·시도 횟수·세션과 분리합니다. 압축을 푼 기기에서 실행하고 기기용 비밀번호는 처음 실행할 때 정합니다. 사내망 요청을 운영 서버가 중계하지 않습니다.
+
+[실행판 빌더](../bin/build-cbt-download.py)는 `feature/api-tool`의 검토한 커밋에서 허용한 파일만 읽습니다. 실행판과 다운로드 안내는 공개 패키지에서 제외하며 보호 폴더에 권한 `0600`으로 설치합니다. 업데이트 시 원본을 검토하고 `SOURCE`와 `app/cbt.php`의 두 SHA-256 값을 함께 갱신합니다. 자동화 CBT의 원본 커밋과 인증 설정은 유지합니다.
+
+- 로컬 검사는 `python3 -IB bin/build-cbt.py`와 `python3 -IB bin/build-cbt-download.py`를 모두 실행한 다음 진행합니다.
+- API 비밀번호를 처음 등록하거나 교체할 때만 아래의 등록 절차에서 `python3 -IB bin/cbt-access.py --api --enroll`과 `CBT-API-Enrollment`를 사용합니다. 등록 요청의 지문만 태그에 넣습니다.
+- 배포 후 `python3 -IB bin/cbt-access.py --api --verify`로 로그인, 실행판 전체 바이트와 파일명, 세션 종료를 확인합니다. 같은 계정에서 빌드한 `tmp/Rossi-API.zip`이 필요합니다.
+
 ### 자동화 비공개 테스트 운영
 
 자동화 작성 도구의 CBT 전용 주소는 `/cbt/automation/`입니다. 자동화 DEV 비밀번호로 로그인하면 같은 브라우저에서 로그인 시점부터 24시간 동안 쓸 수 있습니다. 다시 열거나 새로고침해도 만료 시점은 연장되지 않습니다. 편집 중인 시나리오는 창을 닫기 전에 JSON으로 저장하고 공용 기기에서는 **CBT 종료**를 누르세요. 일반 대시보드와 CBT는 비밀번호 판정, 세션, 실패 횟수를 독립적으로 관리합니다. 두 화면 중 한 곳에서 로그인해도 다른 곳의 권한은 생기지 않습니다.

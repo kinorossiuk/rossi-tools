@@ -15,19 +15,24 @@ const password = 'CBT 실험용 🔑 ' + randomBytes(16).toString('hex');
 const salt = randomBytes(16);
 const raw = scryptSync(password, salt, 32, { N:32768, r:8, p:3, maxmem:67108864 });
 const key = createHmac('sha256', raw).update('rossiuk.xyz/cbt/automation/v1').digest('hex');
-const registration = [randomBytes(32).toString('hex'), salt.toString('hex'), key].join(':');
-const ticket = hash(registration);
-
-async function serve(t) {
+async function serve(t, api = false) {
+  const prefix = api ? 'cbt-api-' : 'cbt-';
+  const route = api ? '/cbt/api/' : '/cbt/automation/';
+  const credential = createHmac('sha256', raw).update('rossiuk.xyz' + route + 'v1').digest('hex');
+  const registration = [randomBytes(32).toString('hex'), salt.toString('hex'), credential].join(':');
+  const ticket = hash(registration);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rossi-cbt-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const web = path.join(dir, 'web');
   for (const file of ['index.php', 'app', 'static/scrypt-3.0.1.js']) {
     fs.cpSync(path.join(root, file), path.join(web, file), {recursive:true});
   }
-  const editor = fs.readFileSync(path.join(root, 'tmp/cbt-editor.html'));
-  fs.writeFileSync(path.join(dir, 'cbt-' + hash(editor) + '.html'), editor, {mode:0o600});
-  fs.writeFileSync(path.join(dir, 'cbt-allow-' + ticket), ticket, {mode:0o600});
+  const files = api ? ['cbt-api.html', 'Rossi-API.zip'] : ['cbt-editor.html'];
+  for (const file of files) {
+    const data = fs.readFileSync(path.join(root, 'tmp', file));
+    fs.writeFileSync(path.join(dir, prefix + hash(data) + path.extname(file)), data, {mode:0o600});
+  }
+  fs.writeFileSync(path.join(dir, prefix + 'allow-' + ticket), ticket, {mode:0o600});
   const router = path.join(dir, 'router.php');
   fs.writeFileSync(router, `<?php
     if (str_starts_with($_SERVER['REQUEST_URI'], '/static/')) return false;
@@ -41,13 +46,13 @@ async function serve(t) {
     php.once('exit', () => reject(new Error('Temporary server exited')));
     php.stderr.on('data', data => {
       const match = data.toString().match(/http:\/\/127\.0\.0\.1:\d+/);
-      if (match) resolve(match[0] + '/cbt/automation/');
+      if (match) resolve(match[0] + route);
     });
   });
   const res = await fetch(url, {method:'POST', headers:{ 'X-Rossi-CBT-Enroll':ticket },
     body:new URLSearchParams({registration})});
   assert.equal(res.status, 204);
-  fs.renameSync(path.join(dir, 'cbt-request-' + ticket), path.join(dir, 'cbt-login'));
+  fs.renameSync(path.join(dir, prefix + 'request-' + ticket), path.join(dir, prefix + 'login'));
   return url;
 }
 
@@ -220,6 +225,49 @@ async function checkGuide(page, screenshot) {
 }
 
 for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
+  test(engine + ' API CBT login, authenticated ZIP, guides and logout', {timeout:60000}, async t => {
+    const url = await serve(t, true);
+    const browser = await playwright[engine].launch(engine === 'chromium' && process.env.CHROME_BIN
+      ? {executablePath: process.env.CHROME_BIN} : {});
+    t.after(() => browser.close());
+    const ctx = await browser.newContext({viewport:{width:1280,height:632}, locale:'ko-KR'});
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(15000);
+    const errors = [];
+    page.on('pageerror', () => errors.push('pageerror'));
+    page.on('request', req => {
+      if (new URL(req.url()).origin !== new URL(url).origin) errors.push('external request');
+      if (req.method() === 'POST' && new URLSearchParams(req.postData()).has('password')) errors.push('password');
+    });
+    await page.goto(url);
+    assert.equal(await page.locator('#download').count(), 0);
+    await page.fill('#password', password);
+    await page.click('#cbt-login button');
+    await page.waitForSelector('#download');
+    assert.match(await page.innerText('#ttl'), /24시간/);
+    const session = (await ctx.cookies(url)).find(c => c.name === 'ROSSIAPICBTSESSID');
+    assert.ok(session.httpOnly && session.path === '/cbt/api/' && session.sameSite === 'Strict');
+    for (const [width, height, guide] of [[1280,632,'windows'], [780,630,'mac'], [360,730,'dex']]) {
+      await page.setViewportSize({width,height});
+      await page.click('[data-guide=' + guide + ']');
+      assert.ok(await page.isVisible('#' + guide));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (process.env.CBT_SHOTS && engine === 'chromium') {
+        fs.mkdirSync(process.env.CBT_SHOTS, {recursive:true});
+        await page.screenshot({fullPage:true, path:path.join(process.env.CBT_SHOTS, 'api-' + guide + '.png')});
+      }
+    }
+    const download = page.waitForEvent('download');
+    await page.click('#download');
+    const file = await download;
+    assert.equal(file.suggestedFilename(), 'Rossi-API.zip');
+    assert.ok(fs.readFileSync(await file.path()).equals(fs.readFileSync(path.join(root, 'tmp/Rossi-API.zip'))));
+    await page.click('header form button');
+    await page.waitForSelector('#cbt-login');
+    assert.equal(await page.locator('#download').count(), 0);
+    assert.deepEqual(errors, []);
+  });
+
   test(engine + ' CBT password, URL, OS installers, demo, export and logout', {timeout:110000}, async t => {
     const url = await serve(t);
     const browser = await playwright[engine].launch(engine === 'chromium' && process.env.CHROME_BIN

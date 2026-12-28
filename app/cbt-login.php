@@ -4,6 +4,9 @@ if (!isset($csrf, $salt, $nonce, $blocked)) {
     http_response_code(404);
     exit;
 }
+$api = $api ?? false;
+$route = $api ? '/cbt/api/' : '/cbt/automation/';
+$buttonText = $api ? '실행판 받으러 가기' : '편집기 열기';
 ?>
 <!doctype html>
 <html lang="ko">
@@ -12,7 +15,7 @@ if (!isset($csrf, $salt, $nonce, $blocked)) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <link rel="icon" href="data:,">
-  <title>자동화 CBT · ROSSI TOOLS</title>
+  <title><?= $api ? 'API 검증' : '자동화' ?> CBT · ROSSI TOOLS</title>
   <style nonce="<?= $nonce ?>">
     :root { color-scheme:dark; font:16px/1.55 system-ui,sans-serif; background:#111310; color:#f5f3eb }
     * { box-sizing:border-box }
@@ -39,20 +42,23 @@ if (!isset($csrf, $salt, $nonce, $blocked)) {
 <body>
 <main>
   <header><div>ROSSI<span>•</span>TOOLS</div><small>CBT</small></header>
-  <h1>자동화 작성 도구</h1>
-  <p>비공개 테스트에 참여하려면 자동화 DEV에서 사용하던 비밀번호를 입력하세요.</p>
+  <h1><?= $api ? 'API 검증 도구' : '자동화 작성 도구' ?></h1>
+  <p><?= $api ? 'API DEV에서 사용하던 비밀번호를 입력하세요. 로그인하면 사내망과 로컬 개발 서버를 테스트할 실행판을 받을 수 있습니다.'
+      : '비공개 테스트에 참여하려면 자동화 DEV에서 사용하던 비밀번호를 입력하세요.' ?></p>
   <?php if (!$blocked): ?>
-  <form id="cbt-login" method="post" action="/cbt/automation/" data-salt="<?= $salt ?>">
+  <form id="cbt-login" method="post" action="<?= $route ?>" data-salt="<?= $salt ?>">
     <input type="hidden" name="action" value="login">
     <input type="hidden" name="csrf" value="<?= $csrf ?>">
     <label for="password">CBT 비밀번호</label>
     <input type="password" id="password" autocomplete="current-password" maxlength="128" required autofocus aria-describedby="error">
-    <button type="submit" disabled>편집기 열기</button>
+    <button type="submit" disabled><?= $buttonText ?></button>
     <noscript>비밀번호를 확인하려면 JavaScript를 켜 주세요.</noscript>
   </form>
   <?php endif; ?>
   <p id="error" role="alert"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></p>
-  <footer>로그인 후 <?= intdiv(ROSSI_CBT_SECONDS, 3600) ?>시간 동안 이 브라우저에서 로그인이 유지됩니다.<br>창을 닫기 전에 JSON을 저장하고, 공용 기기에서는 CBT 종료를 눌러 주세요.</footer>
+  <footer>로그인 후 <?= intdiv(ROSSI_CBT_SECONDS, 3600) ?>시간 동안 이 브라우저에서 로그인이 유지됩니다.<br><?= $api
+      ? 'API 호출은 실행판을 설치한 기기에서 처리합니다. 공용 기기에서는 CBT 종료를 눌러 주세요.'
+      : '창을 닫기 전에 JSON을 저장하고, 공용 기기에서는 CBT 종료를 눌러 주세요.' ?></footer>
 </main>
 <?php if (!$blocked): ?>
 <script nonce="<?= $nonce ?>" src="/static/scrypt-3.0.1.js" integrity="sha384-P50LwVtK4JkjiY/Jl2JTPauGn+CwsK/6GLLFhUqTpMSt5Kfn9lbLQAkiPTbHdCHe"></script>
@@ -61,7 +67,7 @@ if (!isset($csrf, $salt, $nonce, $blocked)) {
   'use strict';
   // Notify peer tabs only after the server has confirmed there is no active session.
   if (typeof BroadcastChannel === 'function') {
-    const channel = new BroadcastChannel('rossi-cbt');
+    const channel = new BroadcastChannel('<?= $api ? 'rossi-api-cbt' : 'rossi-cbt' ?>');
     channel.postMessage('logout');
     channel.close();
   }
@@ -100,7 +106,7 @@ if (!isset($csrf, $salt, $nonce, $blocked)) {
       // Match the DEV KDF exactly. Only a site-specific credential crosses the network.
       derived = await scrypt.scrypt(bytes, salt, 32768, 8, 3, 32);
       const key = await crypto.subtle.importKey('raw', derived, { name:'HMAC', hash:'SHA-256' }, false, ['sign']);
-      const mac = await crypto.subtle.sign('HMAC', key, encode('rossiuk.xyz/cbt/automation/v1'));
+      const mac = await crypto.subtle.sign('HMAC', key, encode('rossiuk.xyz<?= $route ?>v1'));
       const field = document.createElement('input');
       field.type = 'hidden';
       field.name = 'cbt_key';
@@ -110,7 +116,7 @@ if (!isset($csrf, $salt, $nonce, $blocked)) {
       field.remove();
     } catch {
       error.textContent = '비밀번호를 확인할 수 없습니다. 창을 새로고침한 뒤 다시 시도하세요.';
-      button.textContent = '편집기 열기';
+      button.textContent = '<?= $buttonText ?>';
       button.disabled = false;
     } finally {
       bytes.fill(0);

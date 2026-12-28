@@ -51,6 +51,7 @@ jobs:
         run: |
           sh bin/package-web.sh HEAD
           /usr/bin/python3 -IB bin/build-cbt.py
+          /usr/bin/python3 -IB bin/build-cbt-download.py
           /usr/bin/python3 -IB tests/cbt.py -b
 
   publish:
@@ -79,12 +80,16 @@ jobs:
           base_sha=$(git rev-parse "refs/tags/$BASE^{commit}")
           release_sha=$(git rev-parse HEAD)
           enrollment=$(git for-each-ref --format='%(contents:body)' "$GITHUB_REF" | sed -n 's/^CBT-Enrollment: //p')
+          api_enrollment=$(git for-each-ref --format='%(contents:body)' "$GITHUB_REF" | sed -n 's/^CBT-API-Enrollment: //p')
           [[ -z "$enrollment" || "$enrollment" =~ ^[0-9a-f]{64}$ ]]
+          [[ -z "$api_enrollment" || "$api_enrollment" =~ ^[0-9a-f]{64}$ ]]
           /usr/bin/python3 -IB bin/build-cbt.py
+          /usr/bin/python3 -IB bin/build-cbt-download.py
           previous_zip=$(sh bin/package-web.sh "$base_sha")
           release_zip=$(sh bin/package-web.sh "$release_sha")
           {
             echo "CBT_ENROLLMENT=$enrollment"
+            echo "CBT_API_ENROLLMENT=$api_enrollment"
             echo "BASE_SHA=$base_sha"
             echo "RELEASE_SHA=$release_sha"
             echo "PREVIOUS_ZIP=$previous_zip"

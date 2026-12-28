@@ -4,7 +4,8 @@ declare(strict_types=1);
 require __DIR__ . '/app/auth.php';
 
 // A dedicated login, independent of the main dashboard, tool registry and split views.
-if (in_array(explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0], ['/cbt/automation', '/cbt/automation/'], true)) {
+if (in_array(explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0],
+    ['/cbt/automation', '/cbt/automation/', '/cbt/api', '/cbt/api/'], true)) {
     require __DIR__ . '/app/cbt.php';
     rossi_cbt();
     exit;

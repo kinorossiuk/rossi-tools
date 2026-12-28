@@ -237,6 +237,41 @@ class DeployTests(unittest.TestCase):
     def cbt_record(self, digit):
         return (digit * 64 + ":" + "a" * 32 + ":$2y$11$" + "b" * 53).encode()
 
+    def test_api_first_release_and_restoration_are_isolated_from_automation(self):
+        cbt = self.cbt("")
+        deploy.put(self.sftp, cbt.login, self.cbt_record("2"), 0o600)
+        deploy.put(self.sftp, cbt.path, cbt.editor, 0o600)
+        data = b"PK\x03\x04temporary fixture"
+        sha = hashlib.sha256(data).hexdigest()
+        page = b'@@CSRF@@ <input name="action" value="download">' + sha.encode()
+        self.new["app/cbt.php"] += (
+            f"const ROSSI_CBT_API_PAGE = '{hashlib.sha256(page).hexdigest()}';"
+            f"const ROSSI_CBT_API_ZIP = '{sha}';").encode()
+        ticket = "3" * 64
+        with self.assertRaises(deploy.StopDeployment):
+            deploy.CbtRelease(self.new, page, ticket, api_zip=data[:-1])
+        api = deploy.CbtRelease(self.new, page, ticket, api_zip=data)
+
+        def submit(_):
+            token = self.sftp.path(deploy.PRIVATE / ("cbt-api-allow-" + ticket))
+            self.assertEqual(token.read_bytes(), ticket.encode())
+            token.unlink()
+            deploy.put(self.sftp, deploy.PRIVATE / ("cbt-api-request-" + ticket), self.cbt_record("3"), 0o600)
+
+        def verify(_, *, cbt, api):
+            self.assertTrue(cbt and api)
+            self.assertEqual(self.sftp.path(deploy.PRIVATE / "cbt-api-login").read_bytes(), self.cbt_record("3"))
+            self.assertEqual(self.sftp.path(deploy.PRIVATE / f"cbt-api-{sha}.zip").read_bytes(), data)
+            raise deploy.StopDeployment("API 확인 실패")
+
+        with patch.object(deploy.time, "sleep", side_effect=submit), patch.object(deploy, "verify_https", side_effect=verify):
+            with self.assertRaisesRegex(deploy.StopDeployment, "API 확인 실패.*원본 복구"):
+                deploy.publish(self.sftp, self.old, self.new, self.stage, ["old", "new"], cbt, api)
+        self.assert_original()
+        self.assertFalse(list(self.sftp.path(deploy.PRIVATE).glob("cbt-api-*")))
+        self.assertEqual(self.sftp.path(cbt.login).read_bytes(), self.cbt_record("2"))
+        self.assertEqual(self.sftp.path(cbt.path).read_bytes(), cbt.editor)
+
     def cbt_publish(self, cbt, stage=None):
         return deploy.publish(self.sftp, self.old, self.new, stage or self.stage, ["old", "new"], cbt)
 
@@ -373,12 +408,16 @@ class DeployTests(unittest.TestCase):
             ("static/split.js", b'"/tools/automation/?panel=1"'),
             ("static/split.js", b'"/cbt/automation/"'),
             ("app/tools.php", b'"/cbt/automation/"'),
+            ("static/split.js", b'"/cbt/api/"'),
+            ("app/tools.php", b'"/cbt/api/"'),
         ]:
             with self.subTest(name=name), self.assertRaisesRegex(deploy.StopDeployment, "운영 제외 도구"):
                 deploy.package(self.web_archive({name: data}), "expected")
 
     def test_private_editor_cannot_be_bundled_as_a_public_asset(self):
         for name, data in [("static/editor.js", b"const x = RossiScenario;"),
+                           ("static/client.js", b"const ApiModel = {};"),
+                           ("app/download.php", b"<code>@@SHA256@@</code>"),
                            ("app/cbt.php", b'<html data-mode="offline">')]:
             with self.assertRaisesRegex(deploy.StopDeployment, "CBT"):
                 deploy.package(self.web_archive({name: data}), "expected")
