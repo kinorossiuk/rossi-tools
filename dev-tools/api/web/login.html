@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>API 검증 로그인 · ROSSI TOOLS</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body class="welcome">
+  <main class="login">
+    <div class="wordmark">ROSSI<span>•</span>TOOLS</div>
+    <h1>API 검증</h1>
+    <p>이 기기에서 실행한 API 도구의 비밀번호를 입력하세요.</p>
+    <form action="login" method="post">
+      <label>API 도구 비밀번호<input name="password" type="password" maxlength="128" autocomplete="current-password" autofocus required></label>
+      <p class="danger" role="alert">@@ERROR@@</p>
+      <button class="primary">작업 공간 열기</button>
+    </form>
+    <small>로그인 후 24시간 동안 사용합니다. 로컬 서버를 종료하면 다시 로그인해야 합니다.</small>
+  </main>
+</body>
+</html>

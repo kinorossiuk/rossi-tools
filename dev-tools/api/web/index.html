@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>API 검증 · ROSSI TOOLS</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="app.css">
+  <script src="model.js" defer></script>
+  <script src="transfer.js" defer></script>
+  <script src="library.js" defer></script>
+  <script src="ui.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-add" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m3 3 18 9-18 9 3-9-3-9ZM6 12h14"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-7h9v7"/></symbol>
+    <symbol id="i-import" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v12h5"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 2.8q-1 .5-1 2.2M12 17h.01"/></symbol>
+    <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M4 10V4h6m4 16h6v-6M4 4l6 6m10 10-6-6M20 10V4h-6M4 14v6h6"/></symbol>
+  </svg>
+  <header class="top">
+    <button id="menu" class="icon" aria-label="요청 목록 열기" aria-expanded="false"><svg><use href="#i-menu"/></svg></button>
+    <div class="wordmark">ROSSI<span>•</span>TOOLS</div>
+    <h1>API 검증</h1>
+    <span class="connected" id="link-state">로컬 연결</span>
+    <div class="tools">
+      <select aria-label="실행 환경" id="env"></select>
+      <button id="environments" title="환경 변수" aria-label="환경 변수"><svg><use href="#i-sliders"/></svg><span>환경 변수</span></button>
+      <button id="help" class="icon" title="사용 가이드" aria-label="사용 가이드"><svg><use href="#i-help"/></svg></button>
+      <form action="logout" method="post"><button class="icon" title="로그아웃" aria-label="로그아웃"><svg><use href="#i-exit"/></svg></button></form>
+    </div>
+  </header>
+  <div class="workspace">
+    <button id="shade" aria-label="목록 닫기" hidden></button>
+    <aside id="sidebar">
+      <div class="side-actions">
+        <button id="new"><svg><use href="#i-add"/></svg>새 요청</button>
+        <button id="import"><svg><use href="#i-import"/></svg>가져오기</button>
+      </div>
+      <label class="search"><svg><use href="#i-search"/></svg><input id="search" type="search" aria-label="요청 검색" placeholder="요청 검색" autocomplete="off"></label>
+      <div class="side-tabs">
+        <button id="collections" aria-pressed="true">컬렉션</button>
+        <button id="history" aria-pressed="false">최근 기록</button>
+      </div>
+      <div id="requests"></div>
+      <div class="side-foot">
+        <button id="vault"><svg><use href="#i-lock"/></svg><span id="vault-label">암호화 보관함</span></button>
+        <button id="export" title="컬렉션 내보내기" aria-label="컬렉션 내보내기" class="icon"><svg><use href="#i-import"/></svg></button>
+      </div>
+    </aside>
+    <main id="studio">
+      <div class="tabbar">
+        <div id="tabs" aria-label="열린 요청"></div>
+        <button id="new-tab" class="icon" aria-label="새 탭" title="새 요청"><svg><use href="#i-add"/></svg></button>
+      </div>
+      <section class="request" aria-label="요청 편집기">
+        <div class="request-title">
+          <input id="name" maxlength="120" aria-label="요청 이름" autocomplete="off">
+          <button class="subtle" id="curl-copy" title="cURL 명령 보기">&lt;/&gt; cURL</button>
+          <button class="secondary" id="save" aria-keyshortcuts="Control+S Meta+S"><svg><use href="#i-save"/></svg>저장</button>
+        </div>
+        <div id="bar">
+          <select aria-label="HTTP 메서드" id="method"></select>
+          <input type="text" id="url" aria-label="요청 URL" placeholder="http://localhost:8080/health 또는 {{baseUrl}}/health" spellcheck="false" autocomplete="off">
+          <button class="primary" id="send" aria-keyshortcuts="Control+Enter Meta+Enter" title="전송 (Ctrl+Enter)"><svg><use href="#i-send"/></svg><span>전송</span></button>
+          <button id="abort" hidden>취소</button>
+        </div>
+        <div class="section-tabs" id="request-tabs" aria-label="요청 옵션">
+          <button data-pane="params">파라미터 <small></small></button>
+          <button data-pane="headers">헤더 <small></small></button>
+          <button data-pane="auth">인증 <small></small></button>
+          <button data-pane="body">본문 <small></small></button>
+          <button data-pane="checks">검증 <small></small></button>
+          <button data-pane="options" title="제한 시간">설정</button>
+        </div>
+        <div id="request-detail">
+          <div id="params"></div>
+          <div id="headers" hidden></div>
+          <div id="auth" hidden>
+            <div class="form-line">
+              <label>인증 방식<select id="auth-type"><option value="none">사용 안 함</option><option value="bearer">Bearer Token</option><option value="basic">Basic Auth</option><option value="key">API Key</option></select></label>
+              <label hidden>키 이름<input id="auth-name" autocomplete="off"></label>
+              <label hidden>위치<select id="auth-place"><option value="header">헤더</option><option value="query">쿼리</option></select></label>
+              <label hidden>사용자 이름<input id="auth-user" autocomplete="off"></label>
+              <label hidden>비밀번호<input id="auth-password" type="password" autocomplete="off"></label>
+              <label hidden>토큰 또는 키 값<input id="auth-token" type="password" autocomplete="off" placeholder="{{token}}"></label>
+            </div>
+            <p class="hint">환경 변수는 {{token}} 형태로 사용할 수 있습니다. 실제 비밀값을 보낼 때는 HTTPS를 사용하세요.</p>
+          </div>
+          <div id="body" hidden>
+            <div class="rowline">
+              <select id="body-type" aria-label="본문 형식"><option value="none">본문 없음</option><option value="json">JSON</option><option value="raw">텍스트</option><option value="form">x-www-form-urlencoded</option></select>
+              <button id="format" class="subtle">JSON 정리</button>
+              <span class="hint" id="body-hint"></span>
+            </div>
+            <textarea id="raw" aria-label="요청 본문" rows="7" spellcheck="false" placeholder="요청 본문을 작성하세요."></textarea>
+            <div id="form"></div>
+          </div>
+          <div id="checks" hidden></div>
+          <div id="options" hidden>
+            <label>응답 제한 시간 (초)<input id="timeout" type="number" min="1" max="120"></label>
+            <p class="hint">1~120초 · 리디렉션은 따라가지 않습니다. TLS 인증서가 유효할 때만 HTTPS로 연결합니다.</p>
+          </div>
+        </div>
+      </section>
+      <div id="splitter" role="separator" tabindex="0" aria-label="응답 영역 높이 조절" aria-orientation="horizontal"></div>
+      <section class="response" aria-label="응답">
+        <div class="response-header">
+          <h2>응답</h2>
+          <div id="metrics" aria-live="polite"></div>
+          <span id="respondent" hidden></span>
+          <button class="icon" id="expand" title="응답 크게 보기" aria-label="응답 크게 보기" aria-pressed="false"><svg><use href="#i-up"/></svg></button>
+        </div>
+        <div id="empty">
+          <svg viewBox="0 0 72 48" aria-hidden="true"><path d="M4 12h51m-8-8 8 8-8 8M68 36H17m8-8-8 8 8 8"/><circle cx="7" cy="36" r="3"/><circle cx="65" cy="12" r="3"/></svg>
+          <strong id="empty-title"></strong>
+          <p id="empty-detail"></p>
+        </div>
+        <div id="result" hidden>
+          <div class="section-tabs" id="response-tabs" aria-label="응답 보기">
+            <button data-result="pretty">본문</button>
+            <button data-result="raw">원문</button>
+            <button data-result="headers">헤더</button>
+            <button data-result="checks">검증 결과</button>
+            <button id="copy" class="icon" title="표시한 내용 복사" aria-label="표시한 내용 복사"><svg><use href="#i-copy"/></svg></button>
+            <button id="download" class="icon" title="응답 저장" aria-label="응답 저장"><svg><use href="#i-import"/></svg></button>
+          </div>
+          <div id="output" tabindex="0"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="toast" role="status" hidden></div>
+  <dialog id="modal" aria-labelledby="dialog-title">
+    <div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon" id="close" aria-label="닫기">×</button></div>
+    <form id="dialog-form" autocomplete="off">
+      <div id="dialog-content"></div>
+      <p role="alert" class="danger" id="dialog-error"></p>
+      <footer><button type="button" id="back" class="secondary">취소</button><button class="primary" id="confirm" type="submit">확인</button></footer>
+    </form>
+  </dialog>
+</body>
+</html>
