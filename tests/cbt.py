@@ -21,6 +21,19 @@ spec.loader.exec_module(access)
 ROUTE = access.ROUTE
 
 
+class EditorBuildTests(unittest.TestCase):
+    def test_inline_scripts_and_installer_syntax(self):
+        page = Path("tmp/cbt-editor.html").read_text(encoding="utf-8")
+        scripts = re.findall(r'<script nonce="@@NONCE@@">(.*?)</script>', page, re.S)
+        self.assertTrue(any("RossiCBT.activate" in js for js in scripts))
+        for script in scripts:
+            subprocess.run(["node", "--check", "-"], input=script, text=True, check=True)
+        for filename in ("dex.sh", "macos.command"):
+            subprocess.run(["bash", "-n", "bin/cbt/setup/" + filename], check=True)
+        # cmd.exe reads the downloaded batch file using the local code page.
+        Path("bin/cbt/setup/windows.cmd").read_text(encoding="ascii")
+
+
 class CbtTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -98,6 +111,8 @@ class CbtTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'id="cbt-login"', page)
         self.assertNotIn(b'id="composer"', page)
+        self.assertNotIn(b'id="setup-download"', page)
+        self.assertNotIn(b'winget install', page)
         self.assertNotIn(self.key.encode(), page)
         self.assertNotIn(b"@@", page)
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
@@ -116,6 +131,8 @@ class CbtTests(unittest.TestCase):
         status, headers, page = self.fetch(headers=active)
         self.assertEqual(status, 200)
         self.assertIn(b'id="composer"', page)
+        self.assertIn(b'id="url-protocol"', page)
+        self.assertIn(b'id="setup-download"', page)
         self.assertNotIn(b"@@", page)
         self.assertNotIn(self.key.encode(), page)
         self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])

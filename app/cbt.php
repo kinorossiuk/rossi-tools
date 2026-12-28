@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const ROSSI_CBT_EDITOR = 'ea0117d7bbdfa1a8b038f35d1292c60d4945b3b7d0e699809133eae8e394c0dd';
+const ROSSI_CBT_EDITOR = '0de52ddd37318d24178d49785a41c1d9457303e8d881fc95a85dad7da68d4e85';
 const ROSSI_CBT_PATH = '/cbt/automation/';
 const ROSSI_CBT_SECONDS = 3600;
 

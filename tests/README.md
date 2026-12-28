@@ -113,7 +113,9 @@ photos as well and check Kanana face detection and grouping on the real device.
 
 # Automation CBT checks
 
-Use a checkout containing the pinned automation feature commit. These checks
+Use a checkout containing the pinned automation feature commit, Node.js, Bash
+and PHP. The builder adds the URL and OS controls from `bin/cbt/` to the private
+editor. It leaves the feature checkout and offline build untouched. These checks
 use generated passwords and a disposable PHP server. They do not read DEV
 credentials or connect to production.
 
@@ -127,6 +129,9 @@ NODE_PATH=/tmp/rossi-browser-deps/node_modules CHROME_BIN=/usr/bin/google-chrome
 Set `PHP_BIN` for a custom PHP CLI. With all three Playwright browsers installed,
 set `ENGINES=chromium,firefox,webkit`. The server tests verify one-time enrollment,
 rate limits, session isolation, expiry, logout, credential rotation and editor
-integrity. Browser tests use a Unicode password and check the login request,
-narrow layouts, the three-step demo, JSON export and cross-tab logout. Deployment
-tests use a local SFTP fixture, including failure and rollback cases.
+integrity. They check the inlined JavaScript and shell syntax. Browser tests
+cover URL pasting and protocol changes, per-target drafts, JSON round trips,
+the three-step demo, guide layouts and cross-tab logout. They compare downloaded
+installers with the reviewed templates, including Windows line endings. Running
+the downloaded installers on actual hosts is a separate test. Deployment tests
+use a local SFTP fixture, including failure and rollback cases.

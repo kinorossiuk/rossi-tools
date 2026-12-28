@@ -1,0 +1,64 @@
+<div class="guide-pages" role="group" aria-label="가이드 선택">
+  <button id="setup-page" aria-controls="setup-guide" aria-pressed="true">설치 및 실행</button>
+  <button id="writing-page" aria-controls="writing-guide" aria-pressed="false">시나리오 작성</button>
+</div>
+<section class="instructions" id="setup-guide" aria-label="설치 및 실행">
+  <div class="host-options" role="group" aria-label="실행 OS 선택">
+    <button data-host="dex">삼성 DeX</button>
+    <button data-host="mac">macOS</button>
+    <button data-host="win">Windows</button>
+  </div>
+  <div class="setup-summary">
+    <div>
+      <h3 id="setup-target"></h3>
+      <p id="setup-packages"></p>
+    </div>
+    <button id="setup-download" class="accent">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+      설치 프로그램 받기
+    </button>
+  </div>
+  <p id="setup-note" role="status"></p>
+  <div id="setup-steps">
+    <h3><span>01</span> 준비 및 설치</h3>
+    <p id="prepare-dex" hidden><a href="https://github.com/termux/termux-app#installation" target="_blank" rel="noreferrer">Termux</a>를 준비하세요. 처음에는 <code>termux-setup-storage</code>를 실행하고 파일 접근을 허용하세요. 설치 파일을 내부 저장공간의 Download 폴더에 받은 뒤 Termux에서 실행하세요.</p>
+    <p id="prepare-mac" hidden>Mac에 <a href="https://brew.sh/ko/" target="_blank" rel="noreferrer">Homebrew</a>가 필요합니다. 설치 파일을 다운로드 폴더에 받은 뒤 터미널에서 아래 명령을 실행하세요.</p>
+    <p id="prepare-win" hidden><a href="https://learn.microsoft.com/ko-kr/windows/package-manager/winget/" target="_blank" rel="noreferrer">WinGet</a>이 포함된 Windows 11에서 다운로드 폴더의 설치 파일을 두 번 클릭하거나 명령 프롬프트(cmd)에서 아래 명령을 실행하세요.</p>
+    <div class="command">
+      <pre id="setup-install"></pre>
+      <button data-copy="setup-install" aria-label="설치 명령 복사">복사</button>
+    </div>
+    <details id="installer-source">
+      <summary>설치 파일 내용 보기</summary>
+      <pre id="setup-source" tabindex="0"></pre>
+    </details>
+    <p>인터넷 연결이 필요합니다. 설치 중 권한이나 약관이 표시되면 직접 검토하세요. 프로그램은 사용자 홈의 <code>Rossi-Automation</code> 폴더에 실행 환경을 만듭니다. 설치만으로 시나리오가 실행되지는 않습니다.</p>
+    <section id="server-step" hidden>
+      <h3><span>02</span> 기기 및 서버 연결</h3>
+      <p id="setup-device"></p>
+      <p id="setup-server-info"></p>
+      <div id="remote-connection" hidden>
+        <p>SSH 접속 권한이 있는 경우 아래 예시의 <code>user@server</code>를 서버 계정과 주소로 바꾸세요. 실행할 기기에서 연결을 열어 둔 채 새 터미널에서 다음 단계로 진행하세요. 서버 주소는 기본값 <code>http://127.0.0.1:4723</code>을 사용합니다.</p>
+        <pre>ssh -N -L 127.0.0.1:4723:127.0.0.1:4723 user@server</pre>
+        <p id="windows-ssh" hidden>Windows에 ssh 명령이 없으면 선택적 기능에서 <a href="https://learn.microsoft.com/ko-kr/windows-server/administration/openssh/openssh_install_firstuse" target="_blank" rel="noreferrer">OpenSSH 클라이언트</a>를 설치하세요.</p>
+      </div>
+      <div class="command">
+        <pre id="setup-server"></pre>
+        <button data-copy="setup-server" aria-label="서버 시작 명령 복사">복사</button>
+      </div>
+    </section>
+    <h3><span id="run-step"></span> 시나리오 실행</h3>
+    <p id="setup-files"></p>
+    <div class="command">
+      <pre id="setup-run"></pre>
+      <button data-copy="setup-run" aria-label="실행 명령 복사">복사</button>
+    </div>
+    <p id="setup-result"></p>
+    <details>
+      <summary>설치나 실행이 되지 않으면</summary>
+      <p>파일 이름 뒤에 (1) 등이 붙었는지 확인하세요. 실행할 설치 파일과 코드 파일의 이름을 위와 맞추고, 다른 폴더에 저장했다면 명령의 경로도 바꾸세요. JSON과 .txt는 실행 파일이 아닙니다.</p>
+      <p>설치가 중단되면 마지막 오류를 확인하고 해결한 뒤 설치 명령을 다시 실행하세요. 브라우저나 모바일 플랫폼을 바꿨다면 새 대상의 설치 프로그램을 받으세요.</p>
+      <p>모바일에서 연결이 거부되면 서버가 실행 중인지, 기기 연결을 승인했는지, 서버 주소와 UDID가 일치하는지 확인하세요.</p>
+    </details>
+  </div>
+</section>

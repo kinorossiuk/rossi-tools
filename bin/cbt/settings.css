@@ -1,0 +1,68 @@
+.host-row,.url-field { display:grid; align-items:center; min-width:0 }
+.host-row { grid-template-columns:auto minmax(0,1fr) auto; gap:8px 12px; padding-bottom:12px; border-bottom:1px solid var(--line) }
+#setup-open { color:var(--acid); border-color:#54643e; align-self:stretch; padding-inline:12px }
+#host-hint { margin:0; font-size:12px }
+.url-field { grid-template-columns:max-content minmax(0,1fr); gap:6px 0 }
+.url-field label { grid-column:1/-1 }
+#url-protocol { width:auto; align-self:stretch; color:var(--acid); background:var(--raised); padding-left:9px; padding-right:6px }
+#start-url { margin-left:-1px; width:calc(100% + 1px) }
+#url-protocol:focus { position:relative; z-index:1 }
+#guide { width:min(94vw,690px); max-height:90dvh; overscroll-behavior:contain }
+#guide .panel-head { z-index:2; height:55px }
+.guide-pages,.host-options,.setup-summary { display:flex; gap:8px; align-items:center }
+.guide-pages { padding:0 22px; border-bottom:1px solid var(--line) }
+.guide-pages button { border-color:transparent; color:var(--muted); padding:0 10px; min-height:43px }
+.guide-pages button[aria-pressed=true] { color:var(--acid); border-bottom:2px solid var(--acid) }
+.host-options { margin:18px 0 14px }
+.host-options button { flex:1; color:var(--text) }
+.host-options button[aria-pressed=true] { border-color:var(--acid); color:var(--acid); background:#28301d }
+.setup-summary { padding:14px; background:var(--well); justify-content:space-between; gap:12px }
+.setup-summary h3,.setup-summary p { margin:0 }
+.setup-summary p { font-size:13px }
+#setup-download { background:var(--acid); color:var(--bg); padding-inline:12px; flex:none; min-height:42px }
+#setup-download:enabled:hover { background:#e4ff93 }
+#setup-steps h3 span { color:var(--acid); font:13px var(--mono); margin-right:10px }
+#setup-steps a { color:var(--text); text-underline-offset:3px }
+#setup-steps details { margin-top:8px }
+#setup-steps pre { overflow-wrap:anywhere; user-select:all }
+#setup-source { max-height:230px; overflow:auto; margin-top:10px; color:var(--muted); user-select:text }
+.command { display:flex; align-items:center; gap:8px; background:var(--well); padding-right:8px }
+.command pre { flex:1; min-width:0 }
+.command button { padding:0 9px; min-height:32px; flex:none; color:var(--text) }
+@media (min-width:740px) and (max-height:850px), (min-width:740px) and (max-width:960px) {
+  .host-row { padding-bottom:8px; gap:6px 9px }
+  .url-field { row-gap:3px }
+  #setup-open { padding-inline:8px }
+  .host-row select { padding-block:6px }
+  #setup-open { min-height:34px }
+}
+@media (min-width:740px) and (max-height:660px) {
+  .url-field { grid-template-columns:76px max-content minmax(0,1fr) }
+  .url-field label { grid-column:auto }
+  .host-row { padding-bottom:0; border-bottom:0 }
+}
+@media (min-width:740px) and (max-width:845px), (max-width:420px) {
+  #setup-open svg { display:none }
+  .host-row { gap:6px }
+  .host-row select { padding-inline:5px; font-size:13px }
+  #setup-open { font-size:12px; padding-inline:6px }
+}
+@media (max-width:515px) {
+  .host-row { grid-template-columns:minmax(0,1fr) auto; padding-bottom:0; border:0 }
+  .host-row select { font-size:16px }
+  .setup-summary { align-items:stretch; flex-direction:column; gap:10px }
+  .host-options { gap:5px }
+  .host-options button { padding-inline:4px }
+  .guide-pages,#guide .instructions { padding-inline:14px }
+  .guide-pages button { flex:1; padding-inline:2px }
+  #setup-steps pre { font-size:12px; padding:10px }
+  #guide .panel-head { height:52px }
+}
+@media (max-width:365px) {
+  .brand { font-size:16px }
+  .local { font-size:10px; letter-spacing:0; margin-left:0; padding-left:5px }
+  .logout button { padding-inline:5px; font-size:12px }
+  .exports .buttons { display:grid; grid-template-columns:1fr 1.15fr; gap:6px }
+  #try-demo { grid-column:1/-1 }
+  .exports .buttons svg { display:none }
+}

@@ -1,5 +1,6 @@
 """Build only the reviewed browser editor. Never execute scripts from a feature branch."""
 import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -7,6 +8,8 @@ import subprocess
 SOURCE = "7ebab1b3b911bfeeec7078c0865a9361a6e9cf71"
 SCRIPTS = ("scenario.js", "demo.js", "ios-targets.js", "android-targets.js",
            "screen.js", "editor.js")
+CBT = Path(__file__).parent / "cbt"
+INSTALLERS = {"dex": "dex.sh", "mac": "macos.command", "win": "windows.cmd"}
 
 
 def source(name):
@@ -15,20 +18,70 @@ def source(name):
     ).decode("utf-8")
 
 
+def fragment(name):
+    return (CBT / name).read_text(encoding="utf-8")
+
+
+def once(text, marker, replacement):
+    if text.count(marker) != 1:
+        raise ValueError("Review CBT integration point: " + marker)
+    return text.replace(marker, replacement)
+
+
+def section(text, start, stop, replacement):
+    if text.count(start) != 1 or text.count(stop) != 1:
+        raise ValueError("Review CBT section: " + start)
+    return text[:text.index(start)] + replacement + text[text.index(stop, text.index(start)):]
+
+
+def cbt_page(page):
+    settings = '<div class="fields" id="settings">'
+    page = once(page, settings, settings + "\n" + fragment("environment.html"))
+    page = section(page, '<label class="wide">시작 URL', '<div class="wide screen-start" id="screen-start"',
+                   fragment("url.html"))
+    page = once(page, '<div class="instructions">', fragment("guide.html")
+                + '<div class="instructions" id="writing-guide" hidden>'
+                + '<h3>시작 URL</h3><p>주소만 입력하면 HTTPS로 시작합니다. HTTP가 필요하면 왼쪽에서 고르세요. '
+                  '전체 주소를 붙여넣으면 프로토콜도 함께 바뀝니다.</p>')
+    # Replace the generic machine-wide install instructions with the selected OS guide.
+    page = section(page, '<p>Node.js가 설치된 컴퓨터에서', '<p>각 단계의 전체 화면을',
+                   '<p>실행할 때는 저장 형식을 JavaScript로 선택하세요. .txt는 코드 열람용입니다.</p>')
+    page = section(page, '<p>Python과 Node.js가 설치된 컴퓨터에서', '<p id="android-guide">', '')
+    return section(page, '<p>다른 터미널에서 다운로드 폴더로', '<p>요소는 최대 10초', '')
+
+
+def cbt_scripts(editor):
+    # The pinned editor owns draft changes, validation, code generation and file downloads.
+    hook = "    setOptions(byId('action'), actionTypes(current)"
+    editor = once(editor, hook, "    RossiCBT.activate(draft);\n" + hook)
+    editor = once(editor, "draft.config[target.name] = target.value;",
+                  "draft.config[target.name] = target.name === 'url' ? RossiCBT.readUrl(draft) : target.value;")
+    editor = section(editor, "  byId('help').addEventListener(", "  activate(defaults('playwright'));",
+                     "  RossiCBT.bind(() => draft.config, download);\n\n")
+    files = {host: fragment("setup/" + name) for host, name in INSTALLERS.items()}
+    if any(script.count("@TARGET@") != 1 for script in files.values()):
+        raise ValueError("Unexpected installer template")
+    encoded = json.dumps(files, ensure_ascii=False).replace("<", r"\u003c")
+    return [once(fragment("settings.js"), "/* INSTALLERS */ null", encoded), editor]
+
+
 def build():
-    page = source("editor.html")
+    page = cbt_page(source("editor.html"))
     page = page.replace('data-mode="preview"', 'data-mode="offline"')
     # The authenticated response sets a stricter CSP with fresh per-request nonces.
     page = re.sub(r'  <meta http-equiv="Content-Security-Policy".*?>\n', "", page)
     page = page.replace('<link rel="stylesheet" href="assets/editor.css">',
-                        '<style nonce="@@NONCE@@">' + source("editor.css") + '</style>')
+                        '<style nonce="@@NONCE@@">' + source("editor.css") + '\n' + fragment("settings.css") + '</style>')
     if tuple(re.findall(r'<script defer src="assets/([\w.-]+)"></script>', page)) != SCRIPTS:
         raise ValueError("Review the editor script list before changing the source revision")
     page = re.sub(r'  <script defer src="assets/[\w.-]+"></script>\n', "", page)
     page = page.replace('action="logout"><button>로그아웃</button>',
                         'action="/cbt/automation/"><input type="hidden" name="action" value="logout">'
                         '<input type="hidden" name="csrf" value="@@CSRF@@"><button>CBT 종료</button>')
-    scripts = [source(name) for name in SCRIPTS] + [Path("bin/cbt-session.js").read_text(encoding="utf-8")]
+    scripts = [source(name) for name in SCRIPTS[:-1]] + cbt_scripts(source("editor.js"))
+    scripts[0] = once(scripts[0], "|| url.username || url.password)",
+                      "|| url.username || url.password || (key === 'url' && !RossiCBT.validStart(config[key])))")
+    scripts.append(Path("bin/cbt-session.js").read_text(encoding="utf-8"))
     if any("</script" in js.lower() for js in scripts):
         raise ValueError("Unsafe inline script")
     inline = "".join('<script nonce="@@NONCE@@">' + js + '</script>' for js in scripts)

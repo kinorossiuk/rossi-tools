@@ -51,8 +51,130 @@ async function serve(t) {
   return url;
 }
 
+async function checkUrls(page, example) {
+  page.on('dialog', dialog => dialog.accept());
+  const path = 'localhost:8080/order?next=http://test.invalid/#row';
+  const url = value => page.fill('#start-url', value);
+  const protocol = () => page.inputValue('#url-protocol');
+  assert.equal(await protocol(), 'https://');
+  await url(path);
+  assert.equal(await page.textContent('#destination'), 'https://' + path);
+  await page.selectOption('#url-protocol', 'http://');
+  assert.ok((await page.textContent('#code')).includes('"http://' + path + '"'));
+  await url(' HTTPS://example.com:8443/a?test=1#top ');
+  assert.equal(await protocol(), 'https://');
+  assert.equal(await page.inputValue('#start-url'), 'example.com:8443/a?test=1#top');
+  await url('http://[::1]:8000/');
+  assert.equal(await protocol(), 'http://');
+  assert.equal(await page.textContent('#destination'), 'http://[::1]:8000/');
+  for (const bad of ['', 'ftp://test.invalid', 'file:///tmp/example', 'https://http://bad.invalid',
+                     'https:///bad.invalid', 'javascript:alert(1)', 'user:pass@bad.invalid', 'site.test:99999']) {
+    await url(bad);
+    assert.equal(await page.isDisabled('#save'), true, bad);
+    assert.equal(await page.isDisabled('#download'), true, bad);
+  }
+  await url('HTTP://' + path);
+  await page.click('#transfer');
+  const project = JSON.parse(await page.inputValue('#json-text'));
+  assert.deepEqual(project, { ...example, config: { ...example.config, url: 'http://' + path } });
+  await page.click('#json-close');
+  await page.click('#reset');
+  assert.equal(await protocol(), 'https://');
+  assert.equal(await page.inputValue('#start-url'), '');
+  await page.click('#transfer');
+  await page.fill('#json-text', JSON.stringify(project));
+  await page.click('#json-load');
+  assert.equal(await protocol(), 'http://');
+  assert.equal(await page.inputValue('#start-url'), path);
+  await page.click('[data-tool=appium]');
+  assert.equal(await protocol(), 'https://');
+  assert.equal(await page.inputValue('[name=serverUrl]'), 'http://127.0.0.1:4723');
+  await url('mobile.test/path');
+  await page.selectOption('[name=target]', 'app');
+  assert.equal(await page.isVisible('#url-protocol'), false);
+  assert.equal(await page.isVisible('#start-url'), false);
+  await page.selectOption('[name=target]', 'web');
+  assert.equal(await page.textContent('#destination'), 'https://mobile.test/path');
+  await page.selectOption('[name=platform]', 'ios');
+  await url('http://ios.test/');
+  await page.selectOption('[name=platform]', 'android');
+  assert.equal(await protocol(), 'https://');
+  await page.click('[data-tool=playwright]');
+  assert.equal(await protocol(), 'http://');
+  assert.equal(await page.inputValue('#start-url'), path);
+}
+
+async function checkGuide(page, screenshot) {
+  const hosts = {
+    dex: ['DeX', 'dex.sh'], mac: ['macOS', 'macos.command'], win: ['Windows', 'windows.cmd'],
+  };
+  const selectHost = os => page.click('#guide [data-host=' + os + ']');
+  async function checkDownload(os, target) {
+    const [name, source] = hosts[os];
+    await selectHost(os);
+    assert.equal(await page.inputValue('#host'), os);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#setup-download')]);
+    const installer = 'Rossi-' + name + '-' + target + path.extname(source);
+    assert.equal(download.suggestedFilename(), installer);
+    const content = fs.readFileSync(await download.path(), 'utf8');
+    const expected = fs.readFileSync(path.join(root, 'bin/cbt/setup', source), 'utf8').replace('@TARGET@', target);
+    assert.equal(content, os === 'win' ? expected.replace(/\n/g, '\r\n') : expected);
+    assert.ok((await page.textContent('#setup-install')).includes(installer));
+    assert.ok((await page.textContent('#setup-run')).endsWith(installer + '" run'));
+    assert.equal((await page.textContent('#setup-source')).replace(/\r/g, ''), expected);
+    const server = target === 'android' ? os !== 'dex' : target === 'ios' && os === 'mac';
+    assert.equal(await page.isVisible('#setup-server'), server);
+    if (server) assert.ok((await page.textContent('#setup-server')).endsWith(installer + '" server'));
+  }
+  await page.selectOption('#host', 'dex');
+  await page.click('#setup-open');
+  await screenshot('dex-setup');
+  for (const os of Object.keys(hosts)) await checkDownload(os, 'chromium');
+  for (const width of [320, 390, 740, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 632 });
+    await page.locator('#installer-source summary').click();
+    assert.equal(await page.evaluate(() => {
+      const g = document.getElementById('guide');
+      return g.scrollWidth <= g.clientWidth;
+    }), true, 'guide width ' + width);
+    await page.locator('#installer-source summary').click();
+  }
+  await page.click('#writing-page');
+  assert.equal(await page.isVisible('#web-guide'), true);
+  await page.click('#close');
+  await page.selectOption('#host', 'dex');
+  await page.selectOption('[name=browser]', 'firefox');
+  assert.equal(await page.isVisible('#host-hint'), true);
+  await page.click('#setup-open');
+  assert.equal(await page.isDisabled('#setup-download'), true);
+  await checkDownload('mac', 'firefox');
+  await page.click('#close');
+  await page.selectOption('[name=browser]', 'webkit');
+  await page.click('#setup-open');
+  await checkDownload('win', 'webkit');
+  await page.click('#close');
+  await page.click('[data-tool=appium]');
+  for (const target of ['android', 'ios']) {
+    await page.selectOption('[name=platform]', target);
+    await page.click('#setup-open');
+    for (const os of Object.keys(hosts)) await checkDownload(os, target);
+    await screenshot(target + '-setup');
+    await page.click('#close');
+  }
+  await page.click('#help');
+  assert.equal(await page.isVisible('#ios-guide'), true);
+  assert.equal(await page.isVisible('#android-guide'), false);
+  await page.click('#close');
+  await page.selectOption('[name=platform]', 'android');
+  await page.selectOption('[name=target]', 'app');
+  await page.click('#setup-open');
+  await selectHost('mac');
+  assert.match(await page.textContent('#setup-device'), /Activity/);
+  await page.click('#close');
+}
+
 for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
-  test(engine + ' CBT password, DeX editor, demo, export and logout', {timeout:65000}, async t => {
+  test(engine + ' CBT password, URL, OS installers, demo, export and logout', {timeout:110000}, async t => {
     const url = await serve(t);
     const browser = await playwright[engine].launch(engine === 'chromium' && process.env.CHROME_BIN
       ? {executablePath: process.env.CHROME_BIN} : {});
@@ -101,6 +223,8 @@ for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
     await page.click('#cbt-login button');
     await page.waitForSelector('#composer');
     assert.equal(loginCount, 2);
+    assert.equal(await page.inputValue('#url-protocol'), 'https://');
+    assert.equal(await page.inputValue('#start-url'), '');
     await screenshot('editor');
     for (const width of [320,390,740,760,1024,1280]) {
       await page.setViewportSize({width,height:632});
@@ -116,8 +240,8 @@ for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
     const scenario = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
     assert.equal(scenario.steps.length, 3);
     assert.equal(await page.isVisible('#screen-start'), false);
-    await page.click('[data-tool=appium]');
-    await page.selectOption('[name=target]', 'app');
+    await checkUrls(page, scenario);
+    await checkGuide(page, screenshot);
     await page.click('#device-open');
     assert.equal(await page.isVisible('#screen-connect'), false);
     await page.keyboard.press('Escape');
@@ -125,6 +249,8 @@ for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
     other.setDefaultTimeout(10000);
     await other.goto(url);
     await other.waitForSelector('#composer');
+    assert.equal(await other.inputValue('#host'), 'mac');
+    assert.equal(await other.inputValue('#start-url'), '');
     await page.click('.logout button');
     await page.waitForSelector('#cbt-login');
     await other.waitForSelector('#cbt-login');
