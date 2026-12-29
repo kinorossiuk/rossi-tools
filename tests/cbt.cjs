@@ -262,7 +262,8 @@ async function testApiEditor(t, engine) {
     ? {executablePath:process.env.CHROME_BIN} : {});
   t.after(() => browser.close());
   const errors = [];
-  const vaultPass = randomBytes(18).toString('hex');
+  const originalPass = randomBytes(engine === 'chromium' ? 4 : engine === 'webkit' ? 64 : 6).toString('hex');
+  const vaultPass = randomBytes(6).toString('base64url');
   const privateValue = randomBytes(17).toString('hex');
   const observe = page => {
     page.setDefaultTimeout(10000);
@@ -281,7 +282,7 @@ async function testApiEditor(t, engine) {
       const body = req.postData() || '';
       if (addr.search || (req.method() === 'POST' &&
         [...new URLSearchParams(body).keys()].some(name => !['csrf', 'action', 'cbt_key'].includes(name)))) errors.push('unexpected data');
-      if ([privateValue, vaultPass, target.origin, 'rossi-api=', '주문 추가'].some(v => (req.url() + body).includes(v))) {
+      if ([privateValue, originalPass, vaultPass, target.origin, 'rossi-api=', '주문 추가'].some(v => (req.url() + body).includes(v))) {
         errors.push('request data sent to CBT');
       }
     });
@@ -357,8 +358,14 @@ async function testApiEditor(t, engine) {
   }
   await page.click('#confirm');
   await waitDialog(page, '암호화 보관함 만들기');
-  await page.fill('[aria-label="보관함 비밀번호"]', vaultPass);
-  await page.fill('[aria-label="비밀번호 확인"]', vaultPass);
+  assert.match(await page.innerText('#dialog-content'), /8~128자/);
+  await page.fill('[aria-label="보관함 비밀번호"]', originalPass.slice(0, 7));
+  await page.fill('[aria-label="비밀번호 확인"]', originalPass.slice(0, 7));
+  await page.click('#confirm');
+  await page.waitForFunction(() => document.querySelector('#dialog-error').textContent.includes('8~128자'));
+  assert.equal(await page.evaluate(() => localStorage.length), 0);
+  await page.fill('[aria-label="보관함 비밀번호"]', originalPass);
+  await page.fill('[aria-label="비밀번호 확인"]', originalPass);
   await submit(page);
   await page.waitForFunction(() => !!document.querySelector('#env').value);
   await page.click('#send');
@@ -392,10 +399,34 @@ async function testApiEditor(t, engine) {
   await submit(page);
   await page.waitForSelector('#requests .item');
   const storage = await page.evaluate(() => JSON.stringify(localStorage));
-  assert.ok(![vaultPass, privateValue, target.origin, '주문 추가'].some(v => storage.includes(v)));
+  assert.ok(![originalPass, privateValue, target.origin, '주문 추가'].some(v => storage.includes(v)));
   await page.reload();
   assert.equal(await page.locator('#requests .item').count(), 0);
+  await page.setViewportSize({width:360,height:730});
+  await page.click('#menu');
+  await page.click('#vault-change');
+  await waitDialog(page, '보관함 비밀번호 변경');
+  await screenshot('vault-mobile');
+  assert.ok(await page.evaluate(() => document.querySelector('#modal').scrollWidth <= document.querySelector('#modal').clientWidth));
+  await page.fill('[aria-label="현재 보관함 비밀번호"]', 'wrong');
+  await page.fill('[aria-label="새 보관함 비밀번호"]', vaultPass);
+  await page.fill('[aria-label="비밀번호 확인"]', vaultPass.slice(1));
+  await page.click('#confirm');
+  await page.waitForFunction(() => document.querySelector('#dialog-error').textContent.includes('일치하지'));
+  await page.fill('[aria-label="비밀번호 확인"]', vaultPass);
+  await page.click('#confirm');
+  await page.waitForFunction(() => document.querySelector('#dialog-error').textContent.includes('맞지 않거나'));
+  assert.ok(await page.evaluate(() => JSON.stringify(localStorage)) === storage);
+  await page.fill('[aria-label="현재 보관함 비밀번호"]', originalPass);
+  await submit(page);
+  await page.waitForSelector('#requests .item');
+  assert.ok(await page.evaluate(() => JSON.stringify(localStorage)) !== storage);
+  await page.setViewportSize({width:1280,height:632});
+  await page.reload();
   await page.click('#vault');
+  await page.fill('[aria-label="보관함 비밀번호"]', originalPass);
+  await page.click('#confirm');
+  await page.waitForFunction(() => document.querySelector('#dialog-error').textContent.includes('맞지 않거나'));
   await page.fill('[aria-label="보관함 비밀번호"]', vaultPass);
   await submit(page);
   await page.click('#requests .item button:first-child');

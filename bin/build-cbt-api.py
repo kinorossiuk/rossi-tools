@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 
-SOURCE = "2fa4387810624e23de9d52759230b6574b9b1925"
+SOURCE = "1e031064e7693b212798281518b959e0f018a53c"
 SCRIPTS = ("model", "transfer", "library", "ui", "browser", "share", "portable", "app")
 
 

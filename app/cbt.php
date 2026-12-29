@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 const ROSSI_CBT_EDITOR = '965ded9f10cf48cc13a07b693384a9bf3e927b48e02888cb1c0bb4d6c1e3c1ed';
 const ROSSI_CBT_PATH = '/cbt/automation/';
-const ROSSI_CBT_API_PAGE = '251fc3cbc49696712c4fdf314f70c6892e0f0177148ff6235c16a430c9ef34dd';
+const ROSSI_CBT_API_PAGE = '05cb42a8497d521b9c3a1800103f00ddaacf094d8a7546d310332729025c352e';
 const ROSSI_CBT_SECONDS = 24 * 60 * 60;
 
 function cbt_stop(int $status): never
