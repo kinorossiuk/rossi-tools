@@ -82,8 +82,9 @@ aside .verb { width:46px; color:#70e0b0 }
 aside [data-verb=POST] { color:#ffca74 }
 aside :is([data-verb=PUT],[data-verb=PATCH]) { color:#91bffb }
 aside [data-verb=DELETE] { color:#ff9991 }
-.side-foot { padding:10px 12px; border-top:1px solid #354c4a; justify-content:space-between }
+.side-foot { padding:10px 12px; border-top:1px solid #354c4a; justify-content:space-between; flex-wrap:wrap }
 .side-foot button { padding:0 6px; color:#b2c6c1; font-size:12px }
+#vault-change { width:100%; justify-content:flex-start }
 #studio { min-height:0; min-width:0; display:grid; grid-template-rows:42px minmax(220px,var(--request-height,46%)) 7px minmax(122px,1fr); overflow:auto }
 .tabbar { background:#f2f5f4; border-bottom:1px solid var(--rule); min-width:0; gap:5px; padding-right:8px }
 #tabs { height:100%; overflow:auto hidden; scrollbar-width:none; min-width:0 }

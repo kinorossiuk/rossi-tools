@@ -129,7 +129,7 @@ test('Postman SDK URL objects work with or without a raw URL', () => {
   assert.ok(Transfer.curl(M.normalize({ url: 'dev.internal/v1' })).includes('https://dev.internal/v1'));
 });
 
-test('encrypted storage round trip, authentication, stale tabs and storage failure', async t => {
+function mockStorage(t) {
   const saved = new Map();
   const mock = { getItem: k => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v) };
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -139,6 +139,70 @@ test('encrypted storage round trip, authentication, stale tabs and storage failu
     if (original) Object.defineProperty(globalThis, 'localStorage', original);
     else delete globalThis.localStorage;
   });
+  return { saved, mock };
+}
+
+test('new local vault passwords allow 8 through 128 characters', async t => {
+  const { saved } = mockStorage(t);
+  const data = { requests: [], environments: [] };
+  for (const invalid of ['', '가'.repeat(7), '🔑'.repeat(7), '   ' + 'a'.repeat(7) + ' ', 'x'.repeat(129), '🔑'.repeat(129)]) {
+    await assert.rejects(Vault.write(data, invalid), /8~128자/);
+    assert.equal(saved.has(Vault.slot), false);
+  }
+  for (const size of [8, 9, 11, 12, 128]) {
+    Vault.validatePassword('한'.repeat(size));
+    Vault.validatePassword('🔑'.repeat(size));
+  }
+  const password = randomBytes(4).toString('hex');
+  await Vault.write(data, password);
+  Vault.lock();
+  assert.deepEqual(await Vault.unlock(password), data);
+});
+
+test('changing a local vault password preserves requests, environments and the last good record', async t => {
+  const { saved, mock } = mockStorage(t);
+  const old = randomBytes(16).toString('hex'), next = randomBytes(4).toString('hex');
+  const secret = randomBytes(20).toString('hex');
+  const data = { requests: [{id:'one', envId:'test', request:M.normalize({url:'{{host}}/check'})}],
+    environments: [{id:'test', vars:[row('host', 'https://qa.test'), { ...row('token', secret), secret:true }]}] };
+  await Vault.write(data, old);
+  const first = saved.get(Vault.slot);
+  await assert.rejects(Vault.changePassword('incorrect', next), /비밀번호/);
+  await assert.rejects(Vault.changePassword(old, next.slice(1)), /8~128자/);
+  await assert.rejects(Vault.write(data, next), /기존 보관함/);
+  assert.ok(saved.get(Vault.slot) === first);
+  const setter = mock.setItem;
+  mock.setItem = () => { throw Error(); };
+  await assert.rejects(Vault.changePassword(old, next), /저장 공간/);
+  assert.ok(saved.get(Vault.slot) === first && Vault.open());
+  mock.setItem = setter;
+  await Vault.write(data);
+  const latest = saved.get(Vault.slot);
+  const changing = Vault.changePassword(old, next);
+  saved.set(Vault.slot, first);
+  await assert.rejects(changing, /다른 창/);
+  assert.ok(saved.get(Vault.slot) === first);
+  saved.set(Vault.slot, latest);
+  Vault.lock();
+  await assert.rejects(Vault.changePassword('incorrect', next), /비밀번호/);
+  assert.ok(!Vault.open() && saved.get(Vault.slot) === latest);
+  const reopened = await Vault.changePassword(old, next);
+  assert.ok(Vault.open() && JSON.stringify(reopened) === JSON.stringify(data));
+  const updated = saved.get(Vault.slot);
+  assert.ok(![secret, old, next, 'qa.test'].some(v => updated.includes(v)));
+  assert.ok(JSON.parse(updated).salt !== JSON.parse(latest).salt);
+  assert.ok(JSON.parse(updated).iv !== JSON.parse(latest).iv);
+  await Vault.write(reopened);
+  Vault.lock();
+  await assert.rejects(Vault.unlock(old));
+  assert.ok(JSON.stringify(await Vault.unlock(next)) === JSON.stringify(data));
+  await Vault.changePassword(next, old);
+  Vault.lock();
+  assert.ok(JSON.stringify(await Vault.unlock(old)) === JSON.stringify(data));
+});
+
+test('encrypted storage round trip, authentication, stale tabs and storage failure', async t => {
+  const { saved, mock } = mockStorage(t);
   const pw = randomBytes(24).toString('hex');
   const secret = randomBytes(24).toString('hex');
   const input = { requests: [{ request: { name: 'local', body: secret } }], environments: [] };

@@ -338,6 +338,10 @@
     pressed($('collections'), !showingHistory);
     pressed($('history'), showingHistory);
     $('vault-label').textContent = vault.open() ? '보관함 잠그기' : '암호화 보관함';
+    let hasVault = vault.open();
+    try { hasVault ||= vault.exists(); }
+    catch { /* The editor also works when persistent storage is blocked. */ }
+    $('vault-change').hidden = !hasVault;
     $('export').disabled = !requests().length;
     function section(name, items, type) {
       const matches = items.filter(({ request: r }) => [r.name, r.method, r.url, name].join(' ').toLowerCase().includes(filter));
@@ -377,11 +381,7 @@
         groups.get(name).push(item);
       }
       for (const [name, entries] of groups) section(name, entries, 'collection');
-      if (!vault.open()) {
-        try {
-          if (vault.exists()) list.append(button('보관함 열기', () => access().catch(showError)));
-        } catch { /* The editor also works when persistent storage is blocked. */ }
-      }
+      if (hasVault && !vault.open()) list.append(button('보관함 열기', () => access().catch(showError)));
     }
     if (!list.children.length) list.append(el('p', browser && !filter
       ? '자주 쓰는 API를 저장하면 여기에서 다시 열 수 있습니다.' : '일치하는 요청이 없습니다.', 'empty-text'));
@@ -416,30 +416,43 @@
     if (browser) badges();
     renderResponse();
   }
-  async function access() {
-    if (vault.open()) return true;
-    const existing = vault.exists();
-    const password = input('보관함 비밀번호', '', 'password');
+  async function access(change = false) {
+    if (!change && vault.open()) return true;
+    const opening = !change && vault.exists();
+    const current = input('현재 보관함 비밀번호', '', 'password');
+    const password = input(change ? '새 보관함 비밀번호' : '보관함 비밀번호', '', 'password');
     const confirm = input('비밀번호 확인', '', 'password');
-    const body = [paragraph(existing ? '저장한 요청과 환경을 이 창에서 복호화합니다.'
-      : '이 브라우저에 저장할 때 사용할 별도 비밀번호를 정하세요. 비밀번호를 잊거나 사이트 데이터를 삭제하면 복구할 수 없습니다.'),
-      label(existing ? '보관함 비밀번호' : '새 보관함 비밀번호 (12~128자)', password)];
-    if (!existing) body.push(label('비밀번호 확인', confirm));
-    const ok = await ask(existing ? '보관함 열기' : '암호화 보관함 만들기', body, existing ? '열기' : '만들기', async () => {
-      if (existing) {
+    const body = [];
+    if (change) {
+      body.push(paragraph('이 브라우저에 저장한 요청과 환경을 새 비밀번호로 다시 암호화하고 보관함을 엽니다. 로그인 비밀번호는 그대로 유지됩니다.'),
+        label('현재 보관함 비밀번호', current));
+    } else {
+      body.push(paragraph(opening ? '저장한 요청과 환경을 이 창에서 복호화합니다.'
+        : '이 브라우저에 저장할 때 사용할 별도 비밀번호를 정하세요. 비밀번호를 잊거나 사이트 데이터를 삭제하면 복구할 수 없습니다.'));
+    }
+    body.push(label(opening ? '보관함 비밀번호' : '새 보관함 비밀번호 (' + vault.passwordRange + ')', password));
+    if (!opening) body.push(label('비밀번호 확인', confirm));
+    const title = change ? '보관함 비밀번호 변경' : opening ? '보관함 열기' : '암호화 보관함 만들기';
+    const ok = await ask(title, body, change ? '변경하기' : opening ? '열기' : '만들기', async () => {
+      if (opening) {
         stored = await vault.unlock(password.value);
       } else {
-        if (password.value.trim().length < 12 || password.value.length > 128) throw Error('비밀번호를 12~128자로 입력하세요.');
+        if (change && !current.value) throw Error('현재 보관함 비밀번호를 입력하세요.');
+        vault.validatePassword(password.value);
         if (password.value !== confirm.value) throw Error('두 비밀번호가 일치하지 않습니다.');
-        await vault.write(stored, password.value);
+        if (change) stored = await vault.changePassword(current.value, password.value);
+        else await vault.write(stored, password.value);
       }
     });
+    current.value = password.value = confirm.value = '';
     if (ok) {
       renderEnvs();
       sidebar();
+      if (change) toast('보관함 비밀번호를 변경했습니다.');
     }
     return ok;
   }
+  $('vault-change').onclick = () => access(true).catch(showError);
   $('vault').onclick = async () => {
     if (!vault.open()) return access().catch(showError);
     if (tabs.some(t => t.job)) return toast('전송이 끝나면 잠글 수 있습니다.', true);
@@ -449,9 +462,10 @@
     }
   };
   window.addEventListener('storage', e => {
-    if (vault.open() && (e.key === vault.slot || e.key === null)) {
+    if (e.key !== vault.slot && e.key !== null) return;
+    if (vault.open()) {
       toast('다른 창에서 보관함이 바뀌었습니다. 임시 작업을 확인하고 이 창을 새로고침하세요.', true);
-    }
+    } else sidebar();
   });
   window.addEventListener('pagehide', () => {
     vault.lock();
