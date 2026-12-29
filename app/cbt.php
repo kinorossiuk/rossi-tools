@@ -8,6 +8,8 @@ const ROSSI_CBT_AI_TC = '1f95ff6b18d7a1ea95d70b80940fa217afc47411e5b603b79b373c6
 const ROSSI_CBT_AI_API = '25a33fd6756a00dd1f3201525d0c90c296e304c5489a8c39e3f58dff31adb961';
 const ROSSI_CBT_AI_AUTOMATION = 'bee70a711c40f1dbc5d1c20958d00b85f6ab0e255d19ab566929ac08faa145b9';
 const ROSSI_CBT_SECONDS = 24 * 60 * 60;
+const ROSSI_TOOL_AUTOMATION_PAGE = '50912e935d83d9e5e856a47ee0f77c03a4b755754cc00331fb74e6b319baa3ab';
+const ROSSI_TOOL_API_PAGE = '4eb0889db7723ced6e45df1475290381ed070707394aa0c42da52aaeb849bd38';
 // Only an existing password and its attempt counter are shared. Sessions,
 // verified documents and browser logout channels are scoped to one URL.
 const ROSSI_CBT_PAGES = [
@@ -21,13 +23,17 @@ const ROSSI_CBT_PAGES = [
         'cookie' => 'ROSSIAIAPICBTSESSID', 'channel' => 'rossi-ai-api-cbt', 'title' => 'AI API 검증'],
     '/cbt/ai-automation/' => ['prefix' => 'cbt-ai-automation', 'digest' => ROSSI_CBT_AI_AUTOMATION,
         'cookie' => 'ROSSIAIAUTOMATIONCBTSESSID', 'channel' => 'rossi-ai-automation-cbt', 'title' => 'AI 자동화 작성'],
+    ROSSI_TOOL_AUTOMATION_PATH => ['prefix' => 'tool-automation', 'digest' => ROSSI_TOOL_AUTOMATION_PAGE,
+        'channel' => 'rossi-tool-automation', 'title' => '자동화 작성 도구'],
+    ROSSI_TOOL_API_PATH => ['prefix' => 'tool-api', 'digest' => ROSSI_TOOL_API_PAGE,
+        'channel' => 'rossi-tool-api', 'title' => 'API 검증 도구'],
 ];
 
 function cbt_stop(int $status): never
 {
     http_response_code($status);
     if ($status === 503) {
-        echo '현재 CBT를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.';
+        echo '현재 도구를 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.';
     }
     exit;
 }
@@ -83,8 +89,12 @@ function cbt_enroll(string $base, string $method): never
     cbt_stop(204);
 }
 
-function cbt_end_session(): void
+function cbt_end_session(string $route): void
 {
+    if (in_array($route, ROSSI_LOCKED_TOOLS, true)) {
+        unset($_SESSION['tools'][$route]);
+        return;
+    }
     $_SESSION = [];
     $options = session_get_cookie_params();
     unset($options['lifetime']);
@@ -132,7 +142,12 @@ function rossi_cbt(): void
     if ($path !== $route) {
         cbt_redirect($route);
     }
-    $api = in_array($route, ['/cbt/api/', '/cbt/ai-api/'], true);
+    $production = in_array($route, ROSSI_LOCKED_TOOLS, true);
+    if ($production && (session_status() !== PHP_SESSION_ACTIVE || session_name() !== 'ROSSITOOLSSESSID'
+        || empty($_SESSION['authenticated']))) {
+        cbt_stop(403);
+    }
+    $api = in_array($route, ['/cbt/api/', '/cbt/ai-api/', ROSSI_TOOL_API_PATH], true);
     $dir = rossi_security_dir();
     $base = $dir . ($api ? '/cbt-api-' : '/cbt-');
     $workspace = $dir . '/' . $page['prefix'] . '-';
@@ -150,7 +165,7 @@ function rossi_cbt(): void
     $version = hash('sha256', $record);
     $sessions = $workspace . 'sessions';
     $attempts = $base . 'attempts';
-    foreach ([$sessions, $attempts] as $folder) {
+    foreach ($production ? [$attempts] : [$sessions, $attempts] as $folder) {
         if ((!is_dir($folder) && !@mkdir($folder, 0700) && !is_dir($folder))
             || is_link($folder) || (@fileperms($folder) & 0777) !== 0700 || !is_writable($folder)) {
             cbt_stop(503);
@@ -168,37 +183,49 @@ function rossi_cbt(): void
         cbt_show_login($route, $api, $nonce, $salt, '', $result);
         return;
     }
-    session_name($page['cookie']);
-    session_cache_limiter('');
     $action = $method === 'POST' ? ($_POST['action'] ?? '') : '';
-    // Login rotates the ID. Later visits must not renew the one-day cookie.
-    session_set_cookie_params(['lifetime' => $action === 'login' ? ROSSI_CBT_SECONDS : 0, 'path' => $route,
-        'secure' => $secure, 'httponly' => true, 'samesite' => 'Strict']);
-    if (!session_start(['save_path' => $sessions, 'use_strict_mode' => 1, 'use_only_cookies' => 1,
-        'gc_maxlifetime' => ROSSI_CBT_SECONDS])) {
-        cbt_stop(503);
+    if ($production) {
+        // Both grants die with the dashboard session. Each tool has its own
+        // CSRF token, credential version and expiry, including during unlock.
+        $_SESSION['tools'][$route] ??= [];
+        $grant =& $_SESSION['tools'][$route];
+        $loginAction = 'tool-login';
+        $logoutAction = 'tool-logout';
+    } else {
+        session_name($page['cookie']);
+        session_cache_limiter('');
+        // Login rotates the ID. Later visits must not renew the one-day cookie.
+        session_set_cookie_params(['lifetime' => $action === 'login' ? ROSSI_CBT_SECONDS : 0, 'path' => $route,
+            'secure' => $secure, 'httponly' => true, 'samesite' => 'Strict']);
+        if (!session_start(['save_path' => $sessions, 'use_strict_mode' => 1, 'use_only_cookies' => 1,
+            'gc_maxlifetime' => ROSSI_CBT_SECONDS])) {
+            cbt_stop(503);
+        }
+        $grant =& $_SESSION;
+        $loginAction = 'login';
+        $logoutAction = 'logout';
     }
     $now = time();
-    if (isset($_SESSION['expires']) && ($now >= $_SESSION['expires'] || ($_SESSION['version'] ?? null) !== $version)) {
-        cbt_end_session();
+    if (isset($grant['expires']) && ($now >= $grant['expires'] || ($grant['version'] ?? null) !== $version)) {
+        cbt_end_session($route);
         cbt_redirect($route);
     }
-    $csrf = $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
+    $csrf = $grant['csrf'] ??= bin2hex(random_bytes(32));
     $validToken = is_string($_POST['csrf'] ?? null) && hash_equals($csrf, $_POST['csrf']);
-    $login = $method === 'POST' && ($action === 'login' || array_key_exists('cbt_key', $_POST));
-    if ($method === 'POST' && !$validToken && (!$login || isset($_SESSION['expires']))) {
+    $login = $method === 'POST' && ($action === $loginAction || array_key_exists('cbt_key', $_POST));
+    if ($method === 'POST' && !$validToken && (!$login || isset($grant['expires']))) {
         cbt_stop(403);
     }
-    if ($action === 'logout') {
-        cbt_end_session();
+    if ($action === $logoutAction) {
+        cbt_end_session($route);
         cbt_redirect($route);
     }
-    if ($action === 'download') {
+    if ($action === 'download' || ($production && $method === 'POST' && $action !== $loginAction)) {
         cbt_stop(403);
     }
-    $active = isset($_SESSION['expires']) && $_SESSION['version'] === $version;
+    $active = isset($grant['expires']) && $grant['version'] === $version;
     if ($active) {
-        $ttl = $_SESSION['expires'] - $now;
+        $ttl = $grant['expires'] - $now;
         session_write_close();
         $digest = $page['digest'];
         $html = cbt_private_read($workspace . $digest . '.html', 512 * 1024);
@@ -219,7 +246,7 @@ function rossi_cbt(): void
 
     if ($login) {
         $key = $_POST['cbt_key'] ?? null;
-        $valid = $action === 'login' && $validToken && is_string($key) && preg_match('/\A[a-f0-9]{64}\z/', $key);
+        $valid = $action === $loginAction && $validToken && is_string($key) && preg_match('/\A[a-f0-9]{64}\z/', $key);
         $result = rossi_check_login($path, $valid, static fn(): bool => password_verify($key, $hash));
         $status = $result['status'];
         if ($status === 'storage-error' || $status === 'invalid') {
@@ -230,8 +257,8 @@ function rossi_cbt(): void
         if (!session_regenerate_id(true)) {
             cbt_stop(503);
         }
-        $_SESSION = ['csrf' => bin2hex(random_bytes(32)), 'version' => $version,
-            'expires' => time() + ROSSI_CBT_SECONDS];
+        $grant = ['csrf' => bin2hex(random_bytes(32)), 'version' => $version,
+            'expires' => time() + ($production ? ROSSI_SESSION_SECONDS : ROSSI_CBT_SECONDS)];
         cbt_redirect($route);
     }
     session_write_close();
@@ -246,7 +273,7 @@ function cbt_show_login(string $route, bool $api, string $nonce, string $salt, s
     $error = '';
     if ($status === 'permanently-blocked') {
         http_response_code(403);
-        $error = '이 IP의 CBT 접근이 영구 차단되었습니다. 해제하려면 관리자에게 문의해 주세요.';
+        $error = '이 IP의 도구 접근이 영구 차단되었습니다. 해제하려면 관리자에게 문의해 주세요.';
     } elseif ($status === 'blocked') {
         $wait = $result['blocked_seconds'];
         http_response_code(429);

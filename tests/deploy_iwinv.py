@@ -25,6 +25,22 @@ def page(body):
 
 
 class HttpsTests(unittest.TestCase):
+    def test_production_tools_must_show_dashboard_gate_before_tool_login(self):
+        login = b'ROSSI TOOLS / PRIVATE ACCESS <input type="password">'
+        form = login + b'<form data-tool-login="site">'
+        with patch.object(deploy.http.client, "HTTPSConnection") as create:
+            conn = create.return_value
+            conn.getresponse.side_effect = [page(login)] * 3 + [page(form), page(form)]
+            deploy.verify_https({}, cbt=False, locked=True)
+            self.assertEqual([call.args[1] for call in conn.request.call_args_list][-2:],
+                             ["/tools/automation/", "/tools/api/"])
+        for body in [login, form + b' data-salt="unexpected"', form + b'<button id="send">',
+                     form + b'id="composer"', form + b'class="tool-menu"']:
+            conn = Mock()
+            conn.getresponse.return_value = page(body)
+            with self.assertRaisesRegex(deploy.StopDeployment, "운영 로그인"):
+                deploy.check_login(conn, "/tools/api/", True)
+
     def test_preflight_and_release_reuse_tls_and_retry_the_interrupted_path(self):
         login = page(b'ROSSI TOOLS / PRIVATE ACCESS <input type="password">')
         gate = page(b'<form id="cbt-login"><input type="password"></form>')
@@ -255,8 +271,8 @@ class DeployTests(unittest.TestCase):
             token.unlink()
             deploy.put(self.sftp, deploy.PRIVATE / ("cbt-api-request-" + ticket), self.cbt_record("3"), 0o600)
 
-        def verify(_, *, cbt, api, ai):
-            self.assertFalse(ai)
+        def verify(_, *, cbt, api, ai, locked):
+            self.assertFalse(ai or locked)
             self.assertTrue(cbt and api)
             self.assertEqual(self.sftp.path(deploy.PRIVATE / "cbt-api-login").read_bytes(), self.cbt_record("3"))
             self.assertEqual(self.sftp.path(deploy.PRIVATE / f"cbt-api-{sha}.html").read_bytes(), page)
@@ -403,6 +419,45 @@ class DeployTests(unittest.TestCase):
         self.assertEqual([call.args for call in conn.request.call_args_list], [("GET", "/cbt/automation/")] * 3)
         self.assertEqual(wait.call_count, 2)
 
+    def test_promoted_pages_are_private_and_withdrawn_on_a_failed_check(self):
+        cbt = self.cbt("")
+        editor = b'@@CSRF@@ data-mode="browser" id="send" id="share" action="/cbt/api/"'
+        sha = hashlib.sha256(editor).hexdigest()
+        self.new["app/cbt.php"] += f"const ROSSI_CBT_API_PAGE = '{sha}';".encode()
+        self.new["app/auth.php"] += b"\nconst ROSSI_LOCKED_TOOLS = [];"
+        api = deploy.CbtRelease(self.new, editor, "", api=True)
+        for profile, slug, markers in (
+                (cbt, "automation", 'data-mode="offline" id="composer" id="pick-device"'),
+                (api, "api", 'data-mode="browser" id="send" id="share"')):
+            deploy.put(self.sftp, profile.login, self.cbt_record("2"), 0o600)
+            deploy.put(self.sftp, profile.path, profile.editor, 0o600)
+            data = (f'@@CSRF@@ @@NONCE@@ @@TTL@@ {markers} action="/tools/{slug}/" '
+                    'name="action" value="tool-logout"').encode()
+            digest = hashlib.sha256(data).hexdigest()
+            self.new["app/cbt.php"] += f"const ROSSI_TOOL_{slug.upper()}_PAGE = '{digest}';".encode()
+            with self.assertRaises(deploy.StopDeployment):
+                profile.add_tool_page(self.new, slug, data + b"changed")
+            with self.assertRaises(deploy.StopDeployment):
+                (api if profile is cbt else cbt).add_tool_page(self.new, slug, data)
+            profile.add_tool_page(self.new, slug, data)
+
+        def failed_check(conn, path, after):
+            self.assertEqual(path, "/tools/automation/")
+            for profile in (cbt, api):
+                target, content, _ = profile.files[1]
+                self.assertEqual(target.parent, deploy.PRIVATE)
+                self.assertEqual(deploy.read_file(self.sftp, target, len(content), 0o600), content)
+            raise TimeoutError()
+
+        with patch.object(deploy, "check_login", side_effect=failed_check), \
+                self.assertRaisesRegex(deploy.StopDeployment, "HTTPS 검증, TimeoutError.*원본 복구"):
+            deploy.publish(self.sftp, self.old, self.new, self.stage, ["old", "new"], cbt, api)
+        self.assert_original()
+        for profile in (cbt, api):
+            self.assertFalse(self.sftp.path(profile.files[1][0]).exists())
+            self.assertEqual(self.sftp.path(profile.path).read_bytes(), profile.editor)
+            self.assertEqual(self.sftp.path(profile.login).read_bytes(), self.cbt_record("2"))
+
     def test_repeated_cbt_timeouts_restore_previous_release(self):
         cbt = self.cbt("")
         deploy.put(self.sftp, cbt.login, self.cbt_record("2"), 0o600)
@@ -444,6 +499,10 @@ class DeployTests(unittest.TestCase):
             ("app/tools.php", b"return ['api' => []];"),
             ("app/tools.php", b'return ["automation" => []];'),
             ("index.php", b'<a href="/tools/api/">API</a>'),
+            ("index.php", b'<a href="/cbt/api/">API</a>'),
+            ("app/auth.php", b'<?php return "/tools/api/";'),
+            ("app/tools.php", b'<?php return [ROSSI_TOOL_API_PATH];'),
+            ("tools/split.php", b'<?php echo ROSSI_TOOL_AUTOMATION_PATH;'),
             ("index.php", b'<a href="/?tool=automation">test</a>'),
             ("app/tools.php", b"require '../dev-tools/api/index.php';"),
             ("tools/split.php", b'data-source="tool:api"'),

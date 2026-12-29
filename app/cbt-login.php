@@ -7,10 +7,11 @@ if (!isset($csrf, $salt, $nonce, $blocked)) {
 $api = $api ?? false;
 $credentialRoute = $api ? '/cbt/api/' : '/cbt/automation/';
 $route = $route ?? $credentialRoute;
-$ai = $route !== $credentialRoute;
+$production = in_array($route, ROSSI_LOCKED_TOOLS, true);
+$ai = str_starts_with($route, '/cbt/ai-');
 $title = $page['title'] ?? ($api ? 'API 검증 도구' : '자동화 작성 도구');
 $channel = $page['channel'] ?? ($api ? 'rossi-api-cbt' : 'rossi-cbt');
-$buttonText = $ai ? $title . ' 열기' : ($api ? 'API 검증 열기' : '편집기 열기');
+$buttonText = $ai || $production ? $title . ' 열기' : ($api ? 'API 검증 열기' : '편집기 열기');
 ?>
 <!doctype html>
 <html lang="ko">
@@ -19,7 +20,7 @@ $buttonText = $ai ? $title . ' 열기' : ($api ? 'API 검증 열기' : '편집�
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <link rel="icon" href="data:,">
-  <title><?= $ai ? $title : ($api ? 'API 검증' : '자동화') ?> CBT · ROSSI TOOLS</title>
+  <title><?= $production ? $title . ' 잠금 해제' : ($ai ? $title : ($api ? 'API 검증' : '자동화')) . ' CBT' ?> · ROSSI TOOLS</title>
   <style nonce="<?= $nonce ?>">
     :root { color-scheme:dark; font:16px/1.55 system-ui,sans-serif; background:#111310; color:#f5f3eb }
     * { box-sizing:border-box }
@@ -42,23 +43,26 @@ $buttonText = $ai ? $title . ' 열기' : ($api ? 'API 검증 열기' : '편집�
     #error { color:#ff9987; font-size:14px; margin-top:12px }
     #error:empty { margin:0 }
     footer { border-top:1px solid #363c33; margin-top:28px; padding-top:15px; color:#a6aca1; font-size:13px }
+    footer a { display:inline-block; margin-top:14px; color:#d7ff5f; text-underline-offset:3px }
   </style>
 </head>
 <body>
 <main>
-  <header><div>ROSSI<span>•</span>TOOLS</div><small>CBT</small></header>
+  <header><div>ROSSI<span>•</span>TOOLS</div><small><?= $production ? '도구 잠금 해제 · 2/2' : 'CBT' ?></small></header>
   <h1><?= $title ?></h1>
   <?php if (!$blocked): ?>
-  <?php if ($ai): ?>
+  <?php if ($production): ?>
+  <p>운영 로그인을 확인했습니다. <?= $api ? 'API' : '자동화' ?> CBT에서 설정한 비밀번호를 입력하세요.</p>
+  <?php elseif ($ai): ?>
   <p>기존 <?= $api ? 'API' : '자동화' ?> CBT 비밀번호로 로그인하세요. AI 초안은 프롬프트 복사와 JSON 가져오기로 검토할 수 있습니다.</p>
   <?php else: ?>
   <p><?= $api ? 'API 비밀번호로 로그인하면 이 브라우저에서 요청을 작성하고 응답을 검증할 수 있습니다.'
       : '비공개 테스트에 참여하려면 자동화 DEV에서 사용하던 비밀번호를 입력하세요.' ?></p>
   <?php endif; ?>
   <form id="cbt-login" method="post" action="<?= $route ?>" data-salt="<?= $salt ?>">
-    <input type="hidden" name="action" value="login">
+    <input type="hidden" name="action" value="<?= $production ? 'tool-login' : 'login' ?>">
     <input type="hidden" name="csrf" value="<?= $csrf ?>">
-    <label for="password">CBT 비밀번호</label>
+    <label for="password"><?= $production ? ($api ? 'API 도구' : '자동화 도구') : 'CBT' ?> 비밀번호</label>
     <input type="password" id="password" autocomplete="current-password" maxlength="128" required autofocus aria-describedby="error warning">
     <button type="submit" disabled><?= $buttonText ?></button>
     <small id="warning">짧은 시간에 실패가 반복되면 IP가 영구 차단될 수 있습니다.</small>
@@ -66,9 +70,13 @@ $buttonText = $ai ? $title . ' 열기' : ($api ? 'API 검증 열기' : '편집�
   </form>
   <?php endif; ?>
   <p id="error" role="alert"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></p>
+  <?php if ($production): ?>
+  <footer>잠금 해제는 최대 <?= intdiv(ROSSI_SESSION_SECONDS, 3600) ?>시간 유지됩니다. 운영 사이트에서 로그아웃하면 두 도구가 모두 잠깁니다.<br><a href="/">← 대시보드로</a></footer>
+  <?php else: ?>
   <footer>로그인 후 <?= intdiv(ROSSI_CBT_SECONDS, 3600) ?>시간 동안 이 브라우저에서 로그인이 유지됩니다.<br><?= $api
       ? 'API 요청은 이 브라우저에서 직접 보냅니다. 공용 기기에서는 사용 후 로그아웃하세요.'
       : '창을 닫기 전에 JSON을 저장하고, 공용 기기에서는 CBT 종료를 눌러 주세요.' ?></footer>
+  <?php endif; ?>
 </main>
 <?php if (!$blocked): ?>
 <script nonce="<?= $nonce ?>" src="/static/scrypt-3.0.1.js" integrity="sha384-P50LwVtK4JkjiY/Jl2JTPauGn+CwsK/6GLLFhUqTpMSt5Kfn9lbLQAkiPTbHdCHe"></script>

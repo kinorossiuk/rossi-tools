@@ -53,6 +53,7 @@ jobs:
           /usr/bin/python3 -IB bin/build-cbt.py
           /usr/bin/python3 -IB bin/build-cbt-api.py
           /usr/bin/python3 -IB bin/build-cbt-ai.py
+          /usr/bin/python3 -IB bin/build-locked-tools.py
           /usr/bin/python3 -IB tests/cbt.py -b
 
   publish:
@@ -87,6 +88,7 @@ jobs:
           /usr/bin/python3 -IB bin/build-cbt.py
           /usr/bin/python3 -IB bin/build-cbt-api.py
           /usr/bin/python3 -IB bin/build-cbt-ai.py
+          /usr/bin/python3 -IB bin/build-locked-tools.py
           previous_zip=$(sh bin/package-web.sh "$base_sha")
           release_zip=$(sh bin/package-web.sh "$release_sha")
           {

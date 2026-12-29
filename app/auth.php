@@ -5,6 +5,9 @@ require_once __DIR__ . '/private-dir.php';
 require_once __DIR__ . '/attempts.php';
 
 const ROSSI_SESSION_SECONDS = 43200;
+const ROSSI_TOOL_AUTOMATION_PATH = '/tools/automation/';
+const ROSSI_TOOL_API_PATH = '/tools/api/';
+const ROSSI_LOCKED_TOOLS = [ROSSI_TOOL_AUTOMATION_PATH, ROSSI_TOOL_API_PATH];
 
 function rossi_security_dir(): string
 {
@@ -56,10 +59,10 @@ function rossi_page_policy(string $nonce, string $view = 'page', bool $allowForm
     header('X-Frame-Options: ' . ($view === 'panel' ? 'SAMEORIGIN' : 'DENY'));
 }
 
-function rossi_auth_gate(bool $returnToSplit = false): array
+function rossi_auth_gate(bool $returnToSplit = false, string $toolRoute = ''): array
 {
     // Only fixed, same-site destinations. The layout stays in the browser.
-    $destination = $returnToSplit ? '/tools/split/' : '/';
+    $destination = in_array($toolRoute, ROSSI_LOCKED_TOOLS, true) ? $toolRoute : ($returnToSplit ? '/tools/split/' : '/');
     $nonce = bin2hex(random_bytes(16));
     rossi_page_policy($nonce);
     header('X-Content-Type-Options: nosniff');

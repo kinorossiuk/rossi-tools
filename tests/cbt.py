@@ -142,6 +142,9 @@ class CbtTests(unittest.TestCase):
         self.web.mkdir()
         shutil.copy("index.php", self.web)
         shutil.copytree("app", self.web / "app")
+        (self.web / "static").mkdir()
+        for name in ("tool-menu.js", "work-link-store.js", "work-links.js"):
+            shutil.copy(Path("static") / name, self.web / "static")
         self.main_password = secrets.token_hex(16)
         self.set_dashboard_password(self.main_password)
         self.ticket_path = self.root / ("cbt-allow-" + self.ticket)
@@ -510,6 +513,125 @@ class CbtTests(unittest.TestCase):
         code, headers, page = self.fetch(route="/")
         self.assertEqual(code, 200)
         return self.cookies(headers), {"action": "login", "csrf": access.csrf(page), "password": self.main_password}
+
+    def tool_setup(self):
+        self.setup_access()
+        self.setup_api()
+        self.tool_files = {}
+        for slug in ("api", "automation"):
+            data = Path(f"tmp/tool-{slug}.html").read_bytes()
+            path = self.root / f"tool-{slug}-{hashlib.sha256(data).hexdigest()}.html"
+            self.private(path, data)
+            self.tool_files[slug] = path
+            self.assertNotIn(b"/cbt/", data)
+            self.assertIn(f'action="/tools/{slug}/"'.encode(), data)
+            self.assertIn(b'name="action" value="tool-logout"', data)
+            self.assertIn(f"rossi-tool-{slug}".encode(), data)
+        data = self.tool_files["automation"].read_text()
+        downloads = json.loads(re.search(r"const downloads = (\{.*?\});", data)[1])
+        dex = base64.b64decode(downloads["dex"])
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(downloads["desktop"]))) as archive:
+            reader = archive.read("Rossi-Screen/bridge.py")
+            self.assertIn(b"https://rossiuk.xyz/tools/automation/", reader)
+            self.assertIn(reader, dex)
+            self.assertNotIn(b"/cbt/", dex)
+
+    def site_login(self, route):
+        status, headers, page = self.fetch(route=route)
+        self.assertEqual(status, 200)
+        self.assertIn(b'PRIVATE ACCESS', page)
+        self.assertIn(b'data-tool-login="site"', page)
+        self.assertNotIn(b'data-salt=', page)
+        self.assertNotIn(b'tool-options', page.split(b'</head>')[-1])
+        self.assertNotIn("X-Rossi-Workspace", headers)
+        fields = {"action": "login", "csrf": access.csrf(page), "password": self.main_password}
+        code, headers, _ = self.fetch("POST", fields, self.cookies(headers), route)
+        self.assertEqual((code, headers["Location"]), (303, route))
+        return self.cookies(headers)
+
+    def tool_login(self, site, slug):
+        route = f"/tools/{slug}/"
+        status, headers, page = self.fetch(headers=site, route=route)
+        self.assertEqual(status, 200)
+        self.assertIn(b'connect-src \'none\'', headers["Content-Security-Policy"].encode())
+        self.assertIn(b'name="action" value="tool-login"', page)
+        self.assertIn(f"rossiuk.xyz/cbt/{slug}/v1".encode(), page)
+        self.assertNotIn(b'id="composer"', page)
+        self.assertNotIn(b'id="send"', page)
+        self.assertNotIn("X-Rossi-Workspace", headers)
+        fields = {"action": "tool-login", "csrf": access.csrf(page),
+                  "cbt_key": self.api_key if slug == "api" else self.key}
+        status, headers, _ = self.fetch("POST", fields, site, route)
+        self.assertEqual((status, headers["Location"]), (303, route))
+        active = self.cookies(headers)
+        self.assertNotEqual(site, active)
+        self.assertIn(b"PRIVATE ACCESS", self.fetch(headers=site, route=route)[2])
+        status, headers, editor = self.fetch(headers=active, route=route)
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="send"' if slug == 'api' else b'id="composer"', editor)
+        self.assertNotIn(b'@@', editor)
+        self.assertEqual(headers["X-Frame-Options"], "DENY")
+        self.assertIn('no-store', headers["Cache-Control"])
+        self.assertEqual(headers["Content-Security-Policy"].split("connect-src ")[1],
+                         "'self' https: http:" if slug == "api" else "http://127.0.0.1:8914/rossi-screen/v1")
+        return active, access.csrf(editor)
+
+    def test_production_site_then_per_tool_password_and_revocation(self):
+        self.tool_setup()
+        auto, api = "/tools/automation/", "/tools/api/"
+        cbt, _ = self.api_login()
+        self.assertIn(b'PRIVATE ACCESS', self.fetch(headers=cbt, route=api)[2])
+        self.assertEqual(self.fetch(route=api[:-1])[1]["Location"], api)
+        site = self.site_login(api)
+        home = self.fetch(headers=site, route="/")[2]
+        menu = home.split(b'<details class="tool-menu">')[1].split(b'</details>')[0]
+        self.assertEqual(menu.count(b'<a '), 2)
+        self.assertIn(b'href="/tools/api/"', menu)
+        self.assertIn(b'href="/tools/automation/"', menu)
+        self.assertNotIn(b'/cbt/', home)
+        self.assertIn(b'tool-login', self.fetch(headers={"Cookie": site["Cookie"] + "; " + cbt["Cookie"]}, route=api)[2])
+        self.assertEqual(self.fetch(headers=site, route="/?tool=api")[0], 404)
+        self.assertEqual(self.fetch(headers=site, route=auto + "?panel=1")[0], 404)
+        self.assertEqual(self.fetch("HEAD", headers={**site, **self.enroll_headers}, route=api)[0], 404)
+        # Dashboard and tool CSRF tokens are independent.
+        bad = {"action": "tool-login", "csrf": access.csrf(home), "cbt_key": self.api_key}
+        self.assertEqual(self.fetch("POST", bad, site, api)[0], 403)
+        site, api_token = self.tool_login(site, "api")
+        self.assertEqual(self.fetch("HEAD", headers=site, route=api)[1]["X-Rossi-Workspace"], "api")
+        self.assertIn(b'tool-login', self.fetch(headers=site, route=auto)[2])
+        site, auto_token = self.tool_login(site, "automation")
+        self.assertIn(b'id="send"', self.fetch(headers=site, route=api)[2])
+        self.assertEqual(self.fetch("POST", {"action": "tool-logout", "csrf": api_token}, site, auto)[0], 403)
+        self.assertEqual(self.fetch("POST", {"action": "tool-logout", "csrf": auto_token}, site, auto)[0], 303)
+        self.assertIn(b'tool-login', self.fetch(headers=site, route=auto)[2])
+        self.assertIn(b'id="send"', self.fetch(headers=site, route=api)[2])
+        self.assertEqual(self.fetch("POST", {"action": "logout", "csrf": access.csrf(home)}, site, "/")[0], 303)
+        for route in (auto, api):
+            self.assertIn(b'PRIVATE ACCESS', self.fetch(headers=site, route=route)[2])
+        fresh = self.site_login(api)
+        self.assertIn(b'tool-login', self.fetch(headers=fresh, route=api)[2])
+        self.assertIn(b'id="send"', self.api(headers=cbt)[2])
+
+    def test_production_shares_only_its_cbt_counter_and_rechecks_files_and_password(self):
+        self.tool_setup()
+        route = "/tools/automation/"
+        site = self.site_login(route)
+        token = access.csrf(self.fetch(headers=site, route=route)[2])
+        wrong = {"action": "tool-login", "csrf": token, "cbt_key": self.api_key}
+        self.assertEqual(self.fetch("POST", wrong, site, route)[0], 401)
+        self.assertEqual(json.loads(self.attempts("cbt-attempts").read_text())["count"], 1)
+        self.assertFalse(self.attempts("cbt-api-attempts").exists())
+        site, _ = self.tool_login(site, "automation")
+        private = self.tool_files["automation"]
+        private.chmod(0o644)
+        self.assertEqual(self.fetch(headers=site, route=route)[0], 503)
+        private.chmod(0o600)
+        self.private(self.live, b"e" * 64 + self.live.read_bytes()[64:])
+        self.assertEqual(self.fetch(headers=site, route=route)[0], 303)
+        self.assertIn(b'tool-login', self.fetch(headers=site, route=route)[2])
+        self.assertIn(b'PRIVATE UTILITY DASHBOARD', self.fetch(headers=site, route="/")[2])
+        self.set_dashboard_password(secrets.token_hex(18))
+        self.assertIn(b'PRIVATE ACCESS', self.fetch(headers=site, route=route)[2])
 
     def test_dashboard_human_threshold_retry_and_success_keeps_strikes(self):
         cookies, form = self.dashboard_form()

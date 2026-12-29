@@ -10,9 +10,27 @@ if (str_starts_with($_SERVER['REQUEST_URI'] ?? '', '/cbt/')) {
     exit;
 }
 
-$requestedTool = trim((string) ($_GET['tool'] ?? ''));
-$auth = rossi_auth_gate($requestedTool === 'split');
+$requestPath = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
+$canonical = str_ends_with($requestPath, '/') ? $requestPath : $requestPath . '/';
+$toolRoute = in_array($canonical, ROSSI_LOCKED_TOOLS, true) ? $canonical : '';
+$requestedTool = $toolRoute === '' ? trim((string) ($_GET['tool'] ?? '')) : '';
+$auth = rossi_auth_gate($requestedTool === 'split', $toolRoute);
 $status = (string) ($auth['status'] ?? 'setup');
+if ($toolRoute !== '') {
+    if (isset($_GET['panel'])) {
+        http_response_code(404);
+        exit;
+    }
+    if ($requestPath !== $toolRoute) {
+        header('Location: ' . $toolRoute, true, 303);
+        exit;
+    }
+    if ($status === 'authenticated') {
+        require __DIR__ . '/app/cbt.php';
+        rossi_cbt();
+        exit;
+    }
+}
 $nonce = htmlspecialchars((string) ($auth['nonce'] ?? ''), ENT_QUOTES, 'UTF-8');
 $tools = require __DIR__ . '/app/tools.php';
 $currentTool = $requestedTool !== '' && isset($tools[$requestedTool]) ? $requestedTool : '';
@@ -65,6 +83,21 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
     .split-link { display:flex; align-items:center; gap:.4rem; color:var(--acid); border:1px solid var(--line); padding:.62rem .75rem; font-size:.8rem; font-weight:750; text-decoration:none; white-space:nowrap; }
     .split-link:hover,.split-link:focus-visible { background:var(--surface-2); border-color:var(--acid); }
     .split-link svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; }
+    .tool-menu { position:relative; flex:none; }
+    .tool-menu summary { list-style:none; display:flex; align-items:center; justify-content:center; gap:.38rem; padding:.62rem .75rem; border:1px solid #53603e; background:#22281b; color:var(--acid); cursor:pointer; white-space:nowrap; font-size:.83rem; font-weight:750; }
+    .tool-menu summary::-webkit-details-marker { display:none; }
+    .tool-menu summary:hover,.tool-menu[open] summary { background:#303822; border-color:var(--acid); }
+    .tool-menu svg { width:17px; height:17px; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round; flex:none; }
+    .tool-menu .chevron { width:13px; height:13px; }
+    .tool-menu[open] .chevron { transform:rotate(180deg); }
+    .tool-options { position:absolute; z-index:100; right:0; top:calc(100% + 8px); width:min(235px,75vw); padding:.35rem; background:var(--surface); border:1px solid #4a5345; box-shadow:0 14px 40px #0007; }
+    .tool-options a,.tool-options p { display:flex; gap:.7rem; align-items:center; margin:0; padding:.78rem; }
+    .tool-options p { color:var(--muted); font-size:.76rem; border-bottom:1px solid var(--line); margin-bottom:.25rem; }
+    .tool-options a { font-size:.9rem; font-weight:700; text-decoration:none; color:var(--text); }
+    .tool-options a svg { color:var(--acid); }
+    .tool-options a span { margin-left:auto; color:var(--muted); }
+    .tool-options a:hover,.tool-options a:focus-visible { color:var(--acid); background:var(--surface-2); }
+    .tool-menu :focus-visible { outline:2px solid var(--acid); outline-offset:1px; }
     .logout-form { margin:0; }
     .ghost { margin:0; border:1px solid var(--line); background:transparent; color:var(--muted); padding:.65rem .85rem; cursor:pointer; }
     .hero { padding:clamp(4rem,9vw,8rem) 0 4rem; display:grid; grid-template-columns:1fr auto; align-items:end; gap:2rem; }
@@ -146,9 +179,11 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
     .tool-intro { max-width:38rem; color:var(--muted); font-size:1rem; line-height:1.7; }
     .coming-soon { display:inline-block; margin-top:2rem; padding:.75rem 1rem; border:1px solid var(--line); color:var(--muted); font:.72rem ui-monospace,SFMono-Regular,Menlo,monospace; }
     .not-found { padding:8rem 0; }
-    @media (max-width:940px) { .topbar { min-height:70px; gap:.45rem; flex-wrap:wrap; padding-top:.4rem; } .topbar .split-link { margin-left:auto; } .topbar .logout-form { margin-left:0; } .global-nav { order:3; width:100%; margin:0; overflow-x:auto; padding-bottom:.65rem; } .global-nav a { flex:0 0 auto; } }
+    @media (max-width:1060px) { .topbar { min-height:70px; gap:.45rem; flex-wrap:wrap; padding-top:.4rem; } .topbar .split-link { margin-left:auto; } .topbar .logout-form { margin-left:0; } .global-nav { order:3; width:100%; margin:0; overflow-x:auto; padding-bottom:.65rem; } .global-nav a { flex:0 0 auto; } }
     @media (max-width:760px) { .hero { grid-template-columns:1fr; } .tool-count { width:max-content; } .tool-grid,.work-link-grid { grid-template-columns:1fr; } .tool-card { min-height:230px; } .topbar .split-link { padding:.55rem; } .topbar .logout-form .ghost { padding:.55rem .65rem; font-size:.85rem; } }
-    @media (max-width:380px), (max-width:800px) and (max-height:530px) { .topbar .split-link span { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; } }
+    @media (max-width:470px), (max-width:800px) and (max-height:530px) { .topbar .split-link span { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; } }
+    @media (max-width:470px) { .topbar { gap:.32rem; } .tool-menu summary { padding:.55rem .5rem; } .tool-menu .menu-icon { display:none; } .tool-options { width:min(218px,66vw); } }
+    @media (max-width:360px) { .topbar .brand { font-size:.95rem; } .topbar .logout-form .ghost { padding-inline:.4rem; font-size:.79rem; } }
     @media (min-width:560px) and (max-width:640px) and (max-height:530px) { .shell .topbar .brand { font-size:.95rem; } .shell .topbar .split-link { padding:.4rem; } .shell .topbar .logout-form .ghost { padding:.55rem .4rem; font-size:.77rem; } }
     @media (max-width:520px) { .work-links .section-head { align-items:flex-start; flex-direction:column; gap:1rem; } .work-links .section-actions { flex-wrap:wrap; } }
   </style>
@@ -177,6 +212,24 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M12 3v18m0-9h10"/></svg>
         <span>화면 분할</span>
       </a>
+      <details class="tool-menu">
+        <summary>
+          <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7m-3.5-3.5v7"/></svg>
+          도구
+          <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
+        </summary>
+        <nav class="tool-options" aria-label="비밀번호로 여는 도구">
+          <p><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>도구별 비밀번호 필요</p>
+          <a href="<?= e(ROSSI_TOOL_AUTOMATION_PATH) ?>" target="_blank" rel="noopener noreferrer" aria-label="자동화 작성 (새 탭)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m10 8 6 4-6 4Z"/></svg>
+            자동화 작성<span aria-hidden="true">↗</span>
+          </a>
+          <a href="<?= e(ROSSI_TOOL_API_PATH) ?>" target="_blank" rel="noopener noreferrer" aria-label="API 검증 (새 탭)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h15l-4-4m3 14H4l4 4M3 10v4m18-4v4"/></svg>
+            API 검증<span aria-hidden="true">↗</span>
+          </a>
+        </nav>
+      </details>
       <form class="logout-form" method="post" action="/">
         <input type="hidden" name="action" value="logout">
         <input type="hidden" name="csrf" value="<?= e((string) $auth['csrf']) ?>">
@@ -196,7 +249,7 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
           <h1>Simple tools,<br>ready to use.</h1>
           <p class="hero-copy">자주 필요한 작업을 빠르게 끝내는 개인용 편의 도구 모음입니다. 입력한 데이터는 가능한 한 브라우저 안에서만 처리합니다.</p>
         </div>
-        <div class="tool-count"><strong><?= count($tools) ?></strong>TOOLS AVAILABLE</div>
+        <div class="tool-count"><strong><?= count($tools) + count(ROSSI_LOCKED_TOOLS) ?></strong>기본 <?= count($tools) ?> · 잠금 <?= count(ROSSI_LOCKED_TOOLS) ?></div>
       </section>
 
       <section class="work-links" id="work-links" aria-labelledby="work-links-title">
@@ -245,7 +298,7 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
       </dialog>
 
       <section aria-labelledby="all-tools-title">
-        <div class="section-head"><h2 id="all-tools-title">모든 도구</h2><span>ALL TOOLS</span></div>
+        <div class="section-head"><h2 id="all-tools-title">기본 도구</h2><span>BASIC TOOLS</span></div>
         <div class="tool-grid">
           <?php foreach ($tools as $slug => $tool): ?>
             <a class="tool-card" href="<?= e($tool['path']) ?>">
@@ -275,11 +328,15 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
     <?php if ($status === 'login'): ?>
       <div class="mark">ROSSI TOOLS / PRIVATE ACCESS</div>
       <h1>Private<br>tools.</h1>
+      <?php if ($toolRoute !== ''): ?>
+      <p>먼저 ROSSI TOOLS 운영 비밀번호로 로그인하세요. 다음 화면에서 <?= $toolRoute === ROSSI_TOOL_API_PATH ? 'API' : '자동화' ?> 도구 비밀번호를 확인합니다.</p>
+      <?php else: ?>
       <p>승인된 사용자만 사용할 수 있는 개인용 편의 도구입니다. 접근 비밀번호를 입력해 주세요.</p>
-      <form class="panel" method="post" autocomplete="on">
+      <?php endif; ?>
+      <form class="panel" method="post" autocomplete="on"<?= $toolRoute !== '' ? ' data-tool-login="site"' : '' ?>>
         <input type="hidden" name="action" value="login">
         <input type="hidden" name="csrf" value="<?= e((string) $auth['csrf']) ?>">
-        <label for="password">PASSWORD</label>
+        <label for="password"><?= $toolRoute !== '' ? '운영 비밀번호 · 1/2' : 'PASSWORD' ?></label>
         <input id="password" name="password" type="password" required autofocus autocomplete="current-password" maxlength="4096" aria-describedby="attempts warning">
         <?php if (!empty($auth['error'])): ?><p class="error" role="alert"><?= e((string) $auth['error']) ?></p><?php endif; ?>
         <button class="primary" type="submit">접속하기</button>
@@ -298,6 +355,9 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
       <p><?= $status === 'storage-error' ? '로그인 보안 저장소를 사용할 수 없습니다.' : '사이트 보안 설정이 아직 완료되지 않았습니다.' ?></p>
     <?php endif; ?>
   </main>
+<?php endif; ?>
+<?php if (!$isPanel && !$isSplit): ?>
+  <script src="<?= e(asset('tool-menu.js')) ?>" defer></script>
 <?php endif; ?>
 <?php if ($status === 'authenticated' && ($isSplit || $requestedTool === '')): ?>
   <script src="<?= e(asset('work-link-store.js')) ?>" defer></script>

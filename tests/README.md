@@ -123,13 +123,17 @@ credentials or connect to production.
 python3 -IB bin/build-cbt.py
 python3 -IB bin/build-cbt-api.py
 python3 -IB bin/build-cbt-ai.py
+python3 -IB bin/build-locked-tools.py
 python3 -IB tests/cbt.py -b
 python3 -IB tests/deploy_iwinv.py -b
 NODE_PATH=/tmp/rossi-browser-deps/node_modules CHROME_BIN=/usr/bin/google-chrome node --test tests/cbt.cjs
 ```
 
 Set `PHP_BIN` for a custom PHP CLI. With all three Playwright browsers installed,
-set `ENGINES=chromium,firefox,webkit`. The AI page checks cover separate sessions,
+set `ENGINES=chromium,firefox,webkit`. The production tool checks exercise the
+dashboard menu at narrow and desktop widths, both passwords, tool-specific
+locking, logout across tabs and a shared API link across both login screens.
+They use temporary credentials and never contact production. The AI page checks cover separate sessions,
 shared password failure limits, private file integrity, prompt privacy and
 JSON import. The TC check also edits and exports a case. No model key or
 external service is used. The API checks compare the authenticated

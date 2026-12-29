@@ -21,8 +21,9 @@ IP = "115.68.168.181"
 HOST_KEY = "SHA256:hPXQVVS6Meof+nlXugPV0Lzm4BdEIVe6yRJT0fZtux4"
 SITE = "rossiuk.xyz"
 
-# The DEV servers and actual editor stay outside the public archive. Only
-# the dedicated authentication controller can link to the private CBT route.
+# The editors and DEV servers stay outside the archive. Only the two fixed
+# production routes below may be declared by the dashboard login controller.
+LOCKED_TOOLS = ("automation", "api")
 AI_PAGES = ("ai-tc", "ai-api", "ai-automation")
 DEV_TOOL_FILE = re.compile(r"(?:^|/)(?:api|automation|ai-(?:tc|api|automation))(?:[._/-]|$)", re.I)
 DEV_TOOL_ROUTE = re.compile(
@@ -57,14 +58,22 @@ def package(path, commit):
             check(not DEV_TOOL_FILE.search(name), f"운영 제외 도구 파일 발견 {name}")
             data = archive.read(entry)
             if name.endswith((".php", ".js", ".css")) or name == ".htaccess":
-                check(not DEV_TOOL_ROUTE.search(data), f"운영 제외 도구 경로 발견 {name}")
+                routes = data
+                if name == "app/auth.php":
+                    for slug in LOCKED_TOOLS:
+                        declaration = f"const ROSSI_TOOL_{slug.upper()}_PATH = '/tools/{slug}/';".encode()
+                        routes = routes.replace(b"\n" + declaration + b"\n", b"\n", 1)
+                if name not in {"app/auth.php", "index.php", "app/cbt.php"}:
+                    check(not re.search(rb"ROSSI_(?:LOCKED_TOOLS|TOOL_(?:API|AUTOMATION)_PATH)\b", data),
+                          f"운영 제외 도구 연결 발견 {name}")
+                check(not DEV_TOOL_ROUTE.search(routes), f"운영 제외 도구 경로 발견 {name}")
                 check(not any(marker in data for marker in (
                     b"RossiScenario", b'data-mode="offline"', b"const ApiModel =", b"const ApiLibrary =",
                     b'id="respondent"', b'Rossi-API.zip \xc2\xb7 ', b"@@SHA256@@", b'data-mode="browser"',
                     b"const ApiBrowser =", b"const ApiPortable =", b"const ApiShare =",
                     b'data-mode="ai-tc"', b'ai-draft', b'ai-needs', b'ai-prompt')),
                       "공개 패키지에 CBT 편집기 포함")
-                if name not in {".htaccess", "index.php", "app/cbt.php", "app/cbt-login.php"}:
+                if name not in {".htaccess", "app/cbt.php", "app/cbt-login.php"}:
                     check(not re.search(rb"cbt/(?:automation|api|ai-(?:tc|api|automation))\b", data, re.I),
                           "운영 제외 도구 바로가기 발견")
             if name == "app/tools.php":
@@ -155,6 +164,11 @@ def check_login(conn, path, after):
           and headers.get_all("X-Frame-Options") == ["DENY"]
           and "frame-ancestors 'none'" in policy and "no-store" in headers.get("Cache-Control", "")
           and (not after or "frame-src 'none'" in policy), f"로그인 보호 확인 실패 {path}")
+    if path in ("/tools/api/", "/tools/automation/"):
+        check(b'data-tool-login="site"' in body and b'cbt_key' not in body and b'data-salt=' not in body
+              and b'id="composer"' not in body and b'id="send"' not in body
+              and b'class="tool-menu"' not in body and headers.get("X-Rossi-Workspace") is None,
+              f"운영 로그인 우선 확인 실패 {path}")
 
 
 def verify_site(conn, changes, after):
@@ -231,6 +245,21 @@ class CbtRelease:
               and b'assets/' not in data and 0 < len(data) <= 512 * 1024,
               "AI CBT 화면 버전 확인 필요")
         self.files.append((PRIVATE / f"cbt-{name}-{digest}.html", data, f"cbt-{name}"))
+
+    def add_tool_page(self, release, name, data):
+        """Keep the promoted build independent of the matching CBT editor."""
+        check(name in LOCKED_TOOLS and (self.prefix == "cbt-api") == (name == "api"),
+              "운영 도구 인증 연결 확인 필요")
+        sha = hashlib.sha256(data).hexdigest()
+        markers = (b'data-mode="browser"', b'id="send"', b'id="share"') if name == "api" else (
+            b'data-mode="offline"', b'id="composer"', b'id="pick-device"')
+        check(f"const ROSSI_TOOL_{name.upper()}_PAGE = '{sha}';".encode() in release.get("app/cbt.php", b"")
+              and data.count(f'action="/tools/{name}/"'.encode()) == 1
+              and data.count(b'name="action" value="tool-logout"') == 1
+              and all(marker in data for marker in (*markers, b'@@NONCE@@', b'@@CSRF@@', b'@@TTL@@'))
+              and not any(marker in data for marker in (b'/cbt/', b'assets/', b'id="ai-', b'value="download"'))
+              and 0 < len(data) <= 512 * 1024, "운영 도구 화면 버전 확인 필요")
+        self.files.append((PRIVATE / f"tool-{name}-{sha}.html", data, f"tool-{name}"))
 
     @staticmethod
     def record(sftp, path):
@@ -321,9 +350,12 @@ def check_cbt_login(conn, route="/cbt/automation/"):
           "CBT 전용 로그인 보호 확인 실패")
 
 
-def verify_https(changes, *, cbt, api=False, ai=False, after=True):
+def verify_https(changes, *, cbt, api=False, ai=False, locked=False, after=True):
     with closing(http.client.HTTPSConnection(SITE, timeout=20)) as conn:
         verify_site(conn, changes, after)
+        if locked:
+            for slug in LOCKED_TOOLS:
+                check_login(conn, f"/tools/{slug}/", after)
         if cbt:
             check_cbt_login(conn)
         if api:
@@ -390,6 +422,7 @@ def publish(sftp, old, new, stage, versions, cbt=None, api=None):
             profile.activate(sftp, stage)
         phase = "HTTPS 검증"
         verify_https(verify_changes, cbt=cbt is not None, api=api is not None,
+                     locked=b"const ROSSI_LOCKED_TOOLS" in new.get("app/auth.php", b""),
                      ai=b"const ROSSI_CBT_AI_TC" in new.get("app/cbt.php", b""))
     except Exception as error:
         failed = rollback(sftp, stage, attempted, old, new)
@@ -420,6 +453,9 @@ def run():
     for name in AI_PAGES:
         profile = api if name == "ai-api" else cbt
         profile.add_ai_page(release, name, Path(f"tmp/cbt-{name}.html").read_bytes())
+    for name in LOCKED_TOOLS:
+        profile = api if name == "api" else cbt
+        profile.add_tool_page(release, name, Path(f"tmp/tool-{name}.html").read_bytes())
     run_id = os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
     check(re.fullmatch(r"[0-9]+-[0-9]+", run_id), "실행 번호 불일치")
     stage = PRIVATE / ("backup-" + run_id)
@@ -428,6 +464,7 @@ def run():
         addresses = socket.getaddrinfo(host, 22, socket.AF_INET, socket.SOCK_STREAM)
         check({a[4][0] for a in addresses} == {IP}, f"서버 IP 불일치 {host}")
     verify_https({}, cbt="app/cbt.php" in previous and not cbt.enrollment,
+                 locked=b"const ROSSI_LOCKED_TOOLS" in previous.get("app/auth.php", b""),
                  api=b"const ROSSI_CBT_API_PAGE" in previous.get("app/cbt.php", b"") and not api.enrollment,
                  ai=b"const ROSSI_CBT_AI_TC" in previous.get("app/cbt.php", b"") and not (api.enrollment or cbt.enrollment),
                  after=False)

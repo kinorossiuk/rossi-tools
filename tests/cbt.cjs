@@ -2,7 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { createHash, createHmac, scryptSync, randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,7 +15,7 @@ const password = 'CBT 실험용 🔑 ' + randomBytes(16).toString('hex');
 const salt = randomBytes(16);
 const raw = scryptSync(password, salt, 32, { N:32768, r:8, p:3, maxmem:67108864 });
 const key = createHmac('sha256', raw).update('rossiuk.xyz/cbt/automation/v1').digest('hex');
-async function serve(t, api = false, ai = false) {
+async function serve(t, api = false, ai = false, sitePassword = '') {
   const prefix = api ? 'cbt-api-' : 'cbt-';
   const route = api ? '/cbt/api/' : '/cbt/automation/';
   const credential = createHmac('sha256', raw).update('rossiuk.xyz' + route + 'v1').digest('hex');
@@ -24,6 +24,21 @@ async function serve(t, api = false, ai = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rossi-cbt-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const web = path.join(dir, 'web');
+  if (sitePassword) {
+    const bcrypt = data => execFileSync(process.env.PHP_BIN || 'php',
+      ['-r','echo password_hash(stream_get_contents(STDIN), PASSWORD_BCRYPT, ["cost"=>11]);'],
+      {input:data, encoding:'utf8'});
+    fs.writeFileSync(path.join(dir,'security.php'), "<?php return ['password_hash'=>'" + bcrypt(sitePassword) + "'];",
+      {mode:0o600});
+    const apiKey = createHmac('sha256', raw).update('rossiuk.xyz/cbt/api/v1').digest('hex');
+    fs.writeFileSync(path.join(dir,'cbt-api-login'),
+      [randomBytes(32).toString('hex'), salt.toString('hex'), bcrypt(apiKey)].join(':'), {mode:0o600});
+    for (const file of ['tools','static']) fs.cpSync(path.join(root,file),path.join(web,file),{recursive:true});
+    for (const slug of ['automation','api']) {
+      const data = fs.readFileSync(path.join(root,'tmp','tool-' + slug + '.html'));
+      fs.writeFileSync(path.join(dir,'tool-' + slug + '-' + hash(data) + '.html'),data,{mode:0o600});
+    }
+  }
   for (const file of ['index.php', 'app', 'static/scrypt-3.0.1.js']) {
     fs.cpSync(path.join(root, file), path.join(web, file), {recursive:true});
   }
@@ -42,6 +57,9 @@ async function serve(t, api = false, ai = false) {
   const router = path.join(dir, 'router.php');
   fs.writeFileSync(router, `<?php
     if (str_starts_with($_SERVER['REQUEST_URI'], '/static/')) return false;
+    if (preg_match('~^/tools/([a-z0-9-]+)/?$~', explode('?', $_SERVER['REQUEST_URI'])[0], $slug)) {
+      $_GET['tool'] = $slug[1];
+    }
     require __DIR__ . '/web/index.php';
   `);
   const php = spawn(process.env.PHP_BIN || 'php', ['-S', '127.0.0.1:0', '-t', web, router],
@@ -739,6 +757,129 @@ async function checkPicker(t, engine) {
   assert.deepEqual(errors,[]);
 }
 
+async function productionTools(t, engine) {
+  const sitePassword = randomBytes(18).toString('hex');
+  const base = new URL(await serve(t, false, false, sitePassword)).origin;
+  const browser = await playwright[engine].launch(engine === 'chromium' && process.env.CHROME_BIN
+    ? {executablePath:process.env.CHROME_BIN} : {});
+  t.after(() => browser.close());
+  const errors = [];
+  async function context() {
+    const ctx = await browser.newContext({viewport:{width:1366,height:850}, locale:'ko-KR'});
+    ctx.setDefaultTimeout(13000);
+    ctx.on('page', p => {
+      p.on('pageerror', e => errors.push(e.message));
+      p.on('console', m => {
+        if (m.type() === 'error' && /Security Policy|Refused to|integrity/i.test(m.text())) errors.push('CSP');
+      });
+    });
+    await ctx.route('**/*', r => {
+      const req = r.request(), addr = new URL(req.url()), post = req.postData() || '';
+      if (addr.origin !== base || addr.hash || /(?:rossi-api=|example\.test)/.test(post) ||
+          (post && new URLSearchParams(post).get('password') === password)) {
+        errors.push('unexpected request');
+        return r.abort();
+      }
+      return r.continue();
+    });
+    return ctx;
+  }
+  const ctx = await context(), home = await ctx.newPage();
+  const shot = async (page, label) => {
+    if (process.env.CBT_SHOTS && engine === 'chromium') {
+      fs.mkdirSync(process.env.CBT_SHOTS, {recursive:true});
+      await page.screenshot({path:path.join(process.env.CBT_SHOTS,'tools-' + label + '.png')});
+    }
+  };
+  async function login(page) {
+    await page.waitForSelector('.access-page #password');
+    assert.equal(await page.locator('.tool-menu,#cbt-login,#send,#composer').count(), 0);
+    await page.fill('#password', sitePassword);
+    await page.click('button.primary');
+  }
+  async function unlock(page, slug) {
+    await page.waitForSelector('#cbt-login button:enabled');
+    assert.equal(new URL(page.url()).pathname, '/tools/' + slug + '/');
+    assert.equal(await page.locator('#composer,#send').count(), 0);
+    assert.match(await page.innerText('h1'), slug === 'api' ? /API 검증/ : /자동화 작성/);
+    await shot(page, slug + '-login');
+    await page.fill('#password', password);
+    await page.click('#cbt-login button');
+    await page.waitForSelector(slug === 'api' ? '#send' : '#composer');
+    assert.ok(await page.locator('[value=tool-logout]').count());
+  }
+  await home.goto(base);
+  await login(home);
+  await home.waitForSelector('.tool-menu');
+  assert.equal(await home.locator('.tool-options a').count(), 2);
+  assert.equal(await home.locator('.tool-card').count(), 7);
+  assert.equal(await home.locator('a[href*="/cbt/"]').count(), 0);
+  for (const width of [320,360,390,470,480,600,740,1024,1061,1280,1366]) {
+    await home.setViewportSize({width, height:width === 600 ? 360 : 820});
+    await home.click('.tool-menu summary');
+    const inside = await home.evaluate(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const menu = box('.tool-options');
+      return menu.x >= 0 && menu.right <= innerWidth && menu.bottom <= innerHeight &&
+        Math.abs(box('.brand').y + box('.brand').height / 2 - box('.tool-menu').y - box('.tool-menu').height / 2) < 4 &&
+        Math.abs(box('.logout-form').y - box('.tool-menu').y) < 6 &&
+        document.documentElement.scrollWidth <= innerWidth;
+    });
+    assert.ok(inside, 'topbar layout ' + width);
+    if ([320,390,600,1366].includes(width)) await shot(home, 'menu-' + width);
+    await home.keyboard.press('Escape');
+    assert.equal(await home.locator('.tool-menu').getAttribute('open'), null);
+  }
+  const choose = async slug => {
+    await home.click('.tool-menu summary');
+    const [p] = await Promise.all([ctx.waitForEvent('page'),home.click('.tool-options a[href="/tools/' + slug + '/"]')]);
+    await unlock(p, slug);
+    assert.equal(await p.evaluate(() => !!window.opener), false);
+    return p;
+  };
+  const auto = await choose('automation');
+  await auto.click('#example');
+  assert.equal(await auto.locator('#steps li').count(), 3);
+  assert.equal(await auto.isVisible('#pick-device'), true);
+  await shot(auto, 'automation');
+  const api = await choose('api');
+  await api.fill('#url','https://example.test/orders/123');
+  await api.click('#share');
+  const link = await api.inputValue('[aria-label="공유 링크"]');
+  assert.ok(link.startsWith(base + '/tools/api/#rossi-api='));
+  await api.click('#close');
+  await shot(api, 'api');
+  // A recipient needs both passwords. The request travels as a local fragment.
+  const recipient = await context(), other = await recipient.newPage();
+  await other.goto(link);
+  await login(other);
+  await unlock(other, 'api');
+  await other.waitForFunction(() => document.querySelector('#dialog-title')?.textContent === '공유받은 API 열기');
+  assert.equal(other.url(), base + '/tools/api/');
+  await other.click('#confirm');
+  await other.waitForFunction(() => document.querySelector('#url').value.includes('orders/123'));
+  await recipient.close();
+  await auto.click('.logout button');
+  await auto.waitForSelector('#cbt-login');
+  await api.reload();
+  await api.waitForSelector('#send');
+  await home.goto(base + '/tools/json/');
+  assert.equal(await home.isVisible('.tool-menu summary'), true);
+  await home.goto(base + '/tools/json/?panel=1');
+  assert.equal(await home.locator('.tool-menu').count(), 0);
+  await home.goto(base + '/tools/split/');
+  assert.equal(await home.locator('.tool-menu,.split-board a[href="/tools/api/"]').count(), 0);
+  await home.goto(base);
+  await home.click('.logout-form button');
+  await home.waitForSelector('.access-page');
+  await api.waitForSelector('.access-page');
+  assert.equal(await api.locator('#send,#cbt-login').count(), 0);
+  await login(api);
+  await api.waitForSelector('#cbt-login');
+  assert.equal(await api.locator('#send').count(), 0);
+  assert.deepEqual(errors, []);
+}
+
 async function aiPages(t, engine) {
   const automation = await serve(t, false, true);
   const api = await serve(t, true, true);
@@ -839,6 +980,8 @@ async function aiPages(t, engine) {
 }
 
 for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
+  test(engine + ' production tools menu, login, unlock, sharing and logout', {timeout:110000},
+    t => productionTools(t, engine));
   test(engine + ' private AI CBT pages, prompts and round trips', {timeout:100000}, t => aiPages(t, engine));
   test(engine + ' CBT screen picker, paired requests, draft isolation and device steps', {timeout:80000},
     t => checkPicker(t,engine));

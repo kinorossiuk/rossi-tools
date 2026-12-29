@@ -91,10 +91,12 @@ def cbt_scripts(editor):
     return [once(fragment("settings.js"), "/* INSTALLERS */ null", encoded), editor]
 
 
-def screen_picker():
+def screen_picker(reader_route=None):
     # No user input or build-machine metadata in the private downloads. Keep the
     # bytes reproducible across Python/zlib versions for editor digest checks.
     reader = source("connector/bridge.py")
+    if reader_route:
+        reader = once(reader, "https://rossiuk.xyz/cbt/automation/", "https://rossiuk.xyz" + reader_route)
     dex = once(source("connector/dex.sh"), "# ROSSI_READER\n", reader)
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as package:
@@ -115,7 +117,7 @@ def screen_picker():
     return once(source("picker.js"), "/* READERS */ null", json.dumps(files))
 
 
-def build():
+def build(reader_route=None):
     page = cbt_page(source("editor.html"))
     page = page.replace('data-mode="preview"', 'data-mode="offline"')
     # The authenticated response sets a stricter CSP with fresh per-request nonces.
@@ -129,7 +131,7 @@ def build():
     page = page.replace('action="logout"><button>로그아웃</button>',
                         'action="/cbt/automation/"><input type="hidden" name="action" value="logout">'
                         '<input type="hidden" name="csrf" value="@@CSRF@@"><button>CBT 종료</button>')
-    scripts = [source(name) for name in SCRIPTS[:-1]] + [screen_picker()] + cbt_scripts(source("editor.js"))
+    scripts = [source(name) for name in SCRIPTS[:-1]] + [screen_picker(reader_route)] + cbt_scripts(source("editor.js"))
     scripts[0] = once(scripts[0], "|| url.username || url.password)",
                       "|| url.username || url.password || (key === 'url' && !RossiCBT.validStart(config[key])))")
     scripts.append(Path("bin/cbt-session.js").read_text(encoding="utf-8"))
