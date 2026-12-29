@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import zipfile
 
-SOURCE = "9af53e66b26ae067efc7e2758415cfec3fc7c771"
+SOURCE = "ce06147aa9b7e1d7c86e99289dc79d933494b2ca"
 FILES = (
     "README.md", "Start-DeX.sh", "Start.command", "Start-Windows.cmd",
     "server.py", "transport.py", "curl_import.py",

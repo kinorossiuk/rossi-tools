@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { randomBytes } = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const playwright = require('playwright');
 
 const engine = process.env.TIMER_BROWSER || 'chromium';
@@ -18,14 +18,17 @@ let server;
 let browser;
 
 function serve() {
-  for (const file of ['index.php', 'app/auth.php', 'app/private-dir.php', 'app/tools.php',
+  for (const file of ['index.php', 'app/attempts.php', 'app/auth.php', 'app/private-dir.php', 'app/tools.php',
     'static/work-link-store.js', 'static/work-links.js', 'tools/timer.php', 'static/timer.css', 'static/timer.js']) {
     const dest = path.join(docroot, file);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(repo, file), dest);
   }
+  const hash = execFileSync(process.env.PHP_BIN || 'php',
+    ['-r', 'echo password_hash(stream_get_contents(STDIN), PASSWORD_BCRYPT, ["cost" => 4]);'],
+    {input: password, encoding: 'utf8'});
   fs.writeFileSync(path.join(work, 'security.php'),
-    "<?php return ['password_hash' => password_hash('" + password + "', PASSWORD_DEFAULT)];");
+    "<?php return ['password_hash' => '" + hash + "'];", {mode: 0o600});
   fs.writeFileSync(path.join(work, 'router.php'), `<?php
     if ($_SERVER['REQUEST_URI'] !== '/tools/timer/') return false;
     $_GET['tool'] = 'timer';

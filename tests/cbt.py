@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import http.client
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -22,6 +23,51 @@ ROUTE = access.ROUTE
 
 
 class EditorBuildTests(unittest.TestCase):
+    def test_dashboard_password_policy_and_legacy_config(self):
+        code = r"""
+            require 'bin/password-input.php';
+            require 'app/auth.php';
+            $value = bin2hex(random_bytes(8));
+            $unicode = '한글과 공백을 함께 쓰는 테스트 문구';
+            foreach ([str_repeat('한', 6), str_repeat('abcd', 5), $value . "\0"] as $bad) {
+                if (rossi_new_password_error($bad) === null) exit(1);
+            }
+            if (rossi_new_password_error($value) || rossi_new_password_error($unicode)) exit(2);
+            $legacy = bin2hex(random_bytes(6));
+            $long = bin2hex(random_bytes(36));
+            $hashes = rossi_password_hashes([
+                'password_hash' => password_hash($legacy, PASSWORD_BCRYPT, ['cost'=>4]),
+                'password_hashes' => [null, 'invalid', password_hash($long, PASSWORD_BCRYPT, ['cost'=>4])],
+            ]);
+            if (count($hashes) !== 2 || !rossi_password_matches($legacy, $hashes)
+                || !rossi_password_matches($long, $hashes) || rossi_password_matches($long . 'x', $hashes)) exit(3);
+            if (PASSWORD_DEFAULT === PASSWORD_BCRYPT && !rossi_new_password_error($long . 'x')) exit(4);
+        """
+        result = subprocess.run([os.environ.get("PHP_BIN", "php"), "-r", code], capture_output=True)
+        self.assertEqual(result.returncode, 0)
+
+    def test_simultaneous_requests_share_check_and_update(self):
+        # Multiple independent PHP workers, a synthetic check and one local store.
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "fixture.json"
+            path.write_text(json.dumps({"failures": [int(time.time()) - 20] * 3}))
+            code = """
+                require 'app/attempts.php';
+                $result = rossi_check_login($argv[1], true, static function () {
+                    usleep(50000);
+                    return false;
+                });
+                echo $result['status'];
+            """
+            workers = [subprocess.Popen([os.environ.get("PHP_BIN", "php"), "-r", code, str(path)],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(8)]
+            outcomes = [worker.communicate(timeout=10)[0] for worker in workers]
+            self.assertTrue(all(worker.returncode == 0 for worker in workers))
+            self.assertCountEqual(outcomes, [b"wrong"] + [b"blocked"] * 7)
+            state = json.loads(path.read_text())
+            self.assertEqual((state["count"], state["lockout_count"]), (5, 1))
+            self.assertEqual(list(Path(root).glob("*.tmp")), [])
+
     def test_api_download_template_and_local_only_zip(self):
         page = Path("tmp/cbt-api.html").read_text(encoding="utf-8")
         self.assertIn(hashlib.sha256(Path("tmp/Rossi-API.zip").read_bytes()).hexdigest(), page)
@@ -68,8 +114,7 @@ class CbtTests(unittest.TestCase):
         shutil.copy("index.php", self.web)
         shutil.copytree("app", self.web / "app")
         self.main_password = secrets.token_hex(16)
-        (self.root / "security.php").write_text(
-            "<?php return ['password_hash'=>password_hash('" + self.main_password + "', PASSWORD_BCRYPT, ['cost'=>4])];")
+        self.set_dashboard_password(self.main_password)
         self.ticket_path = self.root / ("cbt-allow-" + self.ticket)
         self.candidate = self.root / ("cbt-request-" + self.ticket)
         self.live = self.root / "cbt-login"
@@ -91,6 +136,23 @@ class CbtTests(unittest.TestCase):
     def private(self, file, data):
         file.write_bytes(data)
         file.chmod(0o600)
+
+    def set_dashboard_password(self, password):
+        # Persist a single hash just like the deployment. A new hash revokes old sessions.
+        encoded = subprocess.run([os.environ.get("PHP_BIN", "php"), "-r",
+            'echo password_hash(stream_get_contents(STDIN), PASSWORD_BCRYPT, ["cost"=>4]);'],
+            input=password.encode(), capture_output=True, check=True).stdout
+        self.private(self.root / "security.php", b"<?php return ['password_hash'=>'" + encoded + b"'];")
+
+    def attempts(self, directory="attempts"):
+        return self.root / directory / (hashlib.sha256(b"127.0.0.1").hexdigest() + ".json")
+
+    def space_failures(self, directory="attempts"):
+        # Simulate human pace without wall-clock sleeps or a test clock in production.
+        path = self.attempts(directory)
+        state = json.loads(path.read_text())
+        state["failures"] = [at - 10 for at in state["failures"]]
+        self.private(path, json.dumps(state).encode())
 
     def fetch(self, method="GET", body=None, headers=None, route=ROUTE):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=6)
@@ -315,10 +377,152 @@ class CbtTests(unittest.TestCase):
         fields["cbt_key"] = "0" * 64
         for status in [401, 401, 401, 401, 429]:
             self.assertEqual(self.fetch("POST", fields, cookies)[0], status)
+            self.space_failures("cbt-attempts")
         fields["cbt_key"] = self.key
         self.assertEqual(self.fetch("POST", fields, cookies)[0], 429)
         self.assertEqual(self.fetch(route="/")[0], 200)
         self.assertEqual(list((self.root / "attempts").glob("*.json")), [])
+
+    def dashboard_form(self):
+        code, headers, page = self.fetch(route="/")
+        self.assertEqual(code, 200)
+        return self.cookies(headers), {"action": "login", "csrf": access.csrf(page), "password": self.main_password}
+
+    def test_dashboard_human_threshold_retry_and_success_keeps_strikes(self):
+        cookies, form = self.dashboard_form()
+        path = self.attempts()
+        for attempt in range(1, 6):
+            code, headers, _ = self.fetch("POST", {**form, "password": "incorrect"}, cookies, "/")
+            self.assertEqual(code, 401 if attempt < 5 else 429)
+            self.space_failures()
+        self.assertEqual(int(headers["Retry-After"]), 1800)
+        before = json.loads(path.read_text())
+        self.assertEqual((before["reason"], before["lockout_count"]), ("password", 1))
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.fetch("POST", form, {**cookies, "X-Forwarded-For": "192.0.2.7"}, "/")[0], 429)
+        self.assertEqual(json.loads(path.read_text()), before)
+        # Model the end of the pause, preserving the previous lockout.
+        before["blocked_until"] = int(time.time()) - 1
+        before["lockouts"][0] -= 1801
+        before["failures"] = [t - 1801 for t in before["failures"]]
+        self.private(path, json.dumps(before).encode())
+        self.assertIn(b"5 / 5", self.fetch(headers=cookies, route="/")[2])
+        self.assertEqual(self.fetch("POST", form, cookies, "/")[0], 303)
+        state = json.loads(path.read_text())
+        self.assertEqual((state["count"], state["lockout_count"]), (0, 1))
+
+    def test_burst_lockout_is_separate_and_admin_unblocks_only_selected_profile(self):
+        self.setup_api()
+        self.setup_access()
+        active, download_token = self.api_login()
+        dashboard, form = self.dashboard_form()
+        _, headers, page = self.api()
+        api = self.cookies(headers)
+        keyform = {"action": "login", "csrf": access.csrf(page), "cbt_key": self.api_key}
+        for route, directory, cookies, body in (
+            ("/", "attempts", dashboard, {**form, "password": "incorrect"}),
+            (access.API_ROUTE, "cbt-api-attempts", api, {**keyform, "cbt_key": "0" * 64}),
+        ):
+            path = self.attempts(directory)
+            for _ in range(3):
+                self.assertEqual(self.fetch("POST", body, cookies, route)[0], 401)
+            # Make the clock deterministic even on slow test runners.
+            state = json.loads(path.read_text())
+            state["failures"] = [int(time.time())] * 3
+            self.private(path, json.dumps(state).encode())
+            status, headers, _ = self.fetch("POST", body, cookies, route)
+            self.assertEqual((status, headers.get("Retry-After")), (403, None))
+            state = json.loads(path.read_text())
+            self.assertEqual(state["reason"], "burst")
+            self.assertTrue(state["permanently_blocked"])
+            # Even after the 7-day strike window expires, a permanent ban must survive.
+            state["failures"] = []
+            state["lockouts"] = [int(time.time()) - 8 * 86400]
+            state["updated_at"] = state["lockouts"][0]
+            self.private(path, json.dumps(state).encode())
+            status, headers, page = self.fetch(route=route)
+            self.assertEqual(status, 403)
+            self.assertIsNone(headers.get("Set-Cookie"))
+            self.assertIn("영구 차단".encode(), page)
+            self.assertNotIn(b'type="password"', page)
+        self.assertEqual(self.api("POST", keyform, api)[0], 403)
+        self.assertEqual(self.api(headers=active)[0], 403)
+        self.assertEqual(self.api("POST", {"action": "download", "csrf": download_token}, active)[0], 403)
+        self.assertEqual(self.fetch()[0], 200)
+        self.assertEqual(self.fetch(route="/")[0], 403)
+        subprocess.run([os.environ.get("PHP_BIN", "php"), "bin/unblock-ip.php", "127.0.0.1", "api"],
+                       env={**os.environ, "ROSSI_TOOLS_SECURITY_DIR": str(self.root)}, check=True,
+                       capture_output=True)
+        self.assertEqual(self.api("POST", keyform, api)[0], 303)
+        self.assertEqual(self.fetch(route="/")[0], 403)
+
+    def test_invalid_login_requests_limited_without_charging_password_errors(self):
+        self.setup_api()
+        for route, directory in (("/", "attempts"), (access.API_ROUTE, "cbt-api-attempts")):
+            path = self.attempts(directory)
+            invalid = {"action": "login", "csrf": "expired"}
+            # Another website cannot create a lockout using the user's browser.
+            for headers in ({"Origin": "https://other.test"}, {"Sec-Fetch-Site": "cross-site"}):
+                self.assertEqual(self.fetch("POST", invalid, headers, route)[0], 403)
+            self.assertFalse(path.exists())
+            for _ in range(9):
+                self.assertEqual(self.fetch("POST", invalid, route=route)[0], 403)
+            self.assertEqual(json.loads(path.read_text())["count"], 0)
+            self.assertEqual(self.fetch("POST", invalid, route=route)[0], 403)
+            self.assertEqual(json.loads(path.read_text())["reason"], "invalid")
+            self.assertTrue(json.loads(path.read_text())["permanently_blocked"])
+            self.assertEqual(self.fetch(route=route)[0], 403)
+            self.assertNotIn(b"expired", path.read_bytes())
+
+    def test_legacy_record_rolling_week_and_expired_strike(self):
+        cookies, form = self.dashboard_form()
+        path = self.attempts()
+        now = int(time.time())
+        previous = {"count": 4, "window_started": now - 30, "lockout_count": 2,
+                    "lockout_window_started": now - 10000}
+        self.private(path, json.dumps(previous).encode())
+        wrong = {**form, "password": "incorrect"}
+        self.assertEqual(self.fetch("POST", wrong, cookies, "/")[0], 403)
+        self.assertTrue(json.loads(path.read_text())["permanently_blocked"])
+        self.assertEqual(self.fetch("POST", form, cookies, "/")[0], 403)
+        previous["lockouts"] = [now - 604801, now - 5000]
+        self.private(path, json.dumps(previous).encode())
+        self.assertEqual(self.fetch("POST", wrong, cookies, "/")[0], 429)
+        self.assertEqual(json.loads(path.read_text())["lockout_count"], 2)
+
+    def test_dashboard_password_change_revokes_old_session_and_ignores_invalid_input(self):
+        cookies, form = self.dashboard_form()
+        for key, val in (("password[]", "bad"), ("password", self.main_password + "\x00")):
+            body = {"action": "login", "csrf": form["csrf"], key: val}
+            self.assertEqual(self.fetch("POST", body, cookies, "/")[0], 403)
+        status, headers, _ = self.fetch("POST", form, cookies, "/")
+        self.assertEqual(status, 303)
+        active = self.cookies(headers)
+        self.assertTrue(active != cookies)
+        self.assertIn(b"PRIVATE UTILITY DASHBOARD", self.fetch(headers=active, route="/")[2])
+        self.set_dashboard_password(secrets.token_hex(16))
+        self.assertIn(b"PRIVATE ACCESS", self.fetch(headers=active, route="/")[2])
+        self.assertIn(b"PRIVATE ACCESS", self.fetch(headers=cookies, route="/")[2])
+
+    def test_corrupted_state_cannot_disable_login_limits(self):
+        cookies, form = self.dashboard_form()
+        path = self.attempts()
+        self.private(path, b"{")
+        self.assertEqual(self.fetch("POST", form, cookies, "/")[0], 503)
+        self.assertEqual(path.read_bytes(), b"{")
+
+    def test_dashboard_permanent_block_protects_active_session_and_retains_probe_count(self):
+        cookies, form = self.dashboard_form()
+        path = self.attempts()
+        self.private(path, json.dumps({"probe_count": 1, "probe_window_started": int(time.time())}).encode())
+        code, headers, _ = self.fetch("POST", form, cookies, "/")
+        self.assertEqual(code, 303)
+        self.assertEqual(json.loads(path.read_text())["probe_count"], 1)
+        code = """require 'app/attempts.php'; rossi_record_probe($argv[1], time());"""
+        subprocess.run([os.environ.get("PHP_BIN", "php"), "-r", code, str(path)], check=True)
+        self.assertTrue(json.loads(path.read_text())["permanently_blocked"])
+        self.assertEqual(self.fetch(headers=self.cookies(headers), route="/")[0], 403)
+        self.assertEqual(self.fetch(route="/?tool=split")[0], 403)
 
     def test_sessions_never_grant_the_other_role_and_logout_invalidates(self):
         self.setup_access()

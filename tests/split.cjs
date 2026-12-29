@@ -1,6 +1,6 @@
 // Isolated PHP login + local tools. All external admin pages are browser fixtures.
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -20,8 +20,11 @@ async function serve() {
   for (const entry of ['index.php', 'short-links.php', 'app', 'tools', 'static']) {
     fs.cpSync(path.join(repo, entry), path.join(docroot, entry), { recursive: true });
   }
+  const hash = execFileSync(process.env.PHP_BIN || 'php',
+    ['-r', 'echo password_hash(stream_get_contents(STDIN), PASSWORD_BCRYPT, ["cost" => 4]);'],
+    {input: password, encoding: 'utf8'});
   fs.writeFileSync(path.join(work, 'security.php'),
-    "<?php return ['password_hash' => password_hash('" + password + "', PASSWORD_DEFAULT)];");
+    "<?php return ['password_hash' => '" + hash + "'];", {mode: 0o600});
   fs.writeFileSync(path.join(work, 'router.php'), `<?php
     $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
     if (!preg_match('~^/tools/([a-z0-9-]+)/?$~', $path, $matches)) return false;

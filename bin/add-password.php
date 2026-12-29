@@ -12,33 +12,8 @@ if (!is_string($home) || $home === '') {
     exit(1);
 }
 
-function read_hidden(string $prompt): string
-{
-    fwrite(STDOUT, $prompt);
-    $stty = trim((string) shell_exec('stty -g'));
-    if ($stty === '') {
-        fwrite(STDERR, "\n터미널 입력을 안전하게 숨길 수 없습니다.\n");
-        exit(1);
-    }
-
-    shell_exec('stty -echo');
-    $value = rtrim((string) fgets(STDIN), "\r\n");
-    shell_exec('stty ' . escapeshellarg($stty));
-    fwrite(STDOUT, "\n");
-
-    return $value;
-}
-
-$password = read_hidden('추가할 사이트 비밀번호: ');
-$confirmation = read_hidden('비밀번호 확인: ');
-if ($password !== $confirmation) {
-    fwrite(STDERR, "비밀번호가 일치하지 않습니다.\n");
-    exit(1);
-}
-if (strlen($password) < 12) {
-    fwrite(STDERR, "비밀번호는 12자 이상이어야 합니다.\n");
-    exit(1);
-}
+require_once __DIR__ . '/password-input.php';
+$password = rossi_prompt_password('추가할 사이트 비밀번호  ');
 
 $directory = rtrim($home, '/') . '/.rossi-tools';
 $destination = $directory . '/security.php';
@@ -53,19 +28,11 @@ if (!is_array($config)) {
     exit(1);
 }
 
-$hashes = [];
-$configuredHashes = $config['password_hashes'] ?? [];
-if (!is_array($configuredHashes)) {
-    $configuredHashes = [];
-}
-foreach ($configuredHashes as $hash) {
-    if (is_string($hash) && password_get_info($hash)['algo'] !== 0) {
-        $hashes[] = $hash;
-    }
-}
-$legacyHash = $config['password_hash'] ?? '';
-if (is_string($legacyHash) && password_get_info($legacyHash)['algo'] !== 0) {
-    $hashes[] = $legacyHash;
+require_once __DIR__ . '/../app/auth.php';
+$hashes = rossi_password_hashes($config);
+if (rossi_password_matches($password, $hashes)) {
+    fwrite(STDERR, "이미 사용 중인 비밀번호입니다.\n");
+    exit(1);
 }
 if ($hashes === []) {
     fwrite(STDERR, "기존 비밀번호 해시를 읽을 수 없습니다.\n");

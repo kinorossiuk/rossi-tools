@@ -3,8 +3,8 @@ declare(strict_types=1);
 
 const ROSSI_CBT_EDITOR = '965ded9f10cf48cc13a07b693384a9bf3e927b48e02888cb1c0bb4d6c1e3c1ed';
 const ROSSI_CBT_PATH = '/cbt/automation/';
-const ROSSI_CBT_API_PAGE = '199160795801c4f06e62f75b97c52641ff54744b1d8f4cec9e30953f314b19b0';
-const ROSSI_CBT_API_ZIP = '6669fe6887f6fabbb841b65b3098672ba088dbd49d3a804bf72255bcb5e0b496';
+const ROSSI_CBT_API_PAGE = '04e7bdb809c037c102786aa8710df731792820ae19658045690c96b6d6254930';
+const ROSSI_CBT_API_ZIP = '937a40dde21f6ae812e4c7c696acfed0e420ac00cfd76aa4be6df295f671f851';
 const ROSSI_CBT_SECONDS = 24 * 60 * 60;
 
 function cbt_stop(int $status): never
@@ -103,11 +103,7 @@ function rossi_cbt(): void
     if (!$secure && PHP_SAPI !== 'cli-server') {
         cbt_stop(403);
     }
-    // A no-referrer form POST may carry Origin: null. Require same-origin fetch
-    // metadata when available, plus the per-session token on every browser POST.
-    $origin = $secure ? 'https://rossiuk.xyz' : 'http://' . $_SERVER['HTTP_HOST'];
-    if ($method === 'POST' && (($_SERVER['HTTP_SEC_FETCH_SITE'] ?? 'same-origin') !== 'same-origin'
-        || !in_array($_SERVER['HTTP_ORIGIN'] ?? '', ['', 'null', $origin], true))) {
+    if ($method === 'POST' && !rossi_login_origin_allowed($secure)) {
         cbt_stop(403);
     }
     $path = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
@@ -135,6 +131,18 @@ function rossi_cbt(): void
             cbt_stop(503);
         }
     }
+    $path = rossi_attempt_path($attempts, $_SERVER['REMOTE_ADDR'] ?? '');
+    if ($path === null) {
+        cbt_stop(503);
+    }
+    $result = rossi_login_status($path);
+    if ($result['status'] === 'storage-error') {
+        cbt_stop(503);
+    }
+    if ($result['status'] === 'permanently-blocked') {
+        cbt_show_login($api, $nonce, $salt, '', $result);
+        return;
+    }
     session_name($api ? 'ROSSIAPICBTSESSID' : 'ROSSICBTSESSID');
     session_cache_limiter('');
     $action = $method === 'POST' ? ($_POST['action'] ?? '') : '';
@@ -151,7 +159,9 @@ function rossi_cbt(): void
         cbt_redirect($route);
     }
     $csrf = $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
-    if ($method === 'POST' && (!is_string($_POST['csrf'] ?? null) || !hash_equals($csrf, $_POST['csrf']))) {
+    $validToken = is_string($_POST['csrf'] ?? null) && hash_equals($csrf, $_POST['csrf']);
+    $login = $method === 'POST' && ($action === 'login' || array_key_exists('cbt_key', $_POST));
+    if ($method === 'POST' && !$validToken && (!$login || isset($_SESSION['expires']))) {
         cbt_stop(403);
     }
     if ($action === 'logout') {
@@ -161,7 +171,8 @@ function rossi_cbt(): void
     if ($action === 'download' && (!$api || !isset($_SESSION['expires']))) {
         cbt_stop(403);
     }
-    if (isset($_SESSION['expires']) && $_SESSION['version'] === $version) {
+    $active = isset($_SESSION['expires']) && $_SESSION['version'] === $version;
+    if ($active) {
         $ttl = $_SESSION['expires'] - $now;
         session_write_close();
         if ($api && $action === 'download') {
@@ -184,49 +195,43 @@ function rossi_cbt(): void
         return;
     }
 
-    $ip = hash('sha256', (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
-    $path = $attempts . '/' . $ip . '.json';
-    $lock = null;
-    if ($action === 'login') {
-        // Serialize simultaneous attempts for the same IP, including checking the limit.
-        $lock = @fopen($attempts . '/' . $ip . '.lock', 'c');
-        if (!$lock || !flock($lock, LOCK_EX)) {
-            cbt_stop(503);
+    if ($login) {
+        $key = $_POST['cbt_key'] ?? null;
+        $valid = $action === 'login' && $validToken && is_string($key) && preg_match('/\A[a-f0-9]{64}\z/', $key);
+        $result = rossi_check_login($path, $valid, static fn(): bool => password_verify($key, $hash));
+        $status = $result['status'];
+        if ($status === 'storage-error' || $status === 'invalid') {
+            cbt_stop($status === 'storage-error' ? 503 : 403);
         }
     }
-    $state = rossi_read_attempt($path);
-    $error = '';
-    if ($action === 'login' && ($state['blocked_until'] ?? 0) <= $now && empty($state['permanently_blocked'])) {
-        $key = $_POST['cbt_key'] ?? '';
-        if (is_string($key) && preg_match('/\A[a-f0-9]{64}\z/', $key) && password_verify($key, $hash)) {
-            @unlink($path);
-            if (!session_regenerate_id(true)) {
-                cbt_stop(503);
-            }
-            $_SESSION = ['csrf' => bin2hex(random_bytes(32)), 'version' => $version,
-                'expires' => $now + ROSSI_CBT_SECONDS];
-            cbt_redirect($route);
-        }
-        $state = rossi_record_failure($path, $now);
-        if ($state === null) {
+    if ($result['status'] === 'accepted') {
+        if (!session_regenerate_id(true)) {
             cbt_stop(503);
         }
-        http_response_code(401);
-        $error = '비밀번호가 올바르지 않습니다. 남은 시도 ' . (ROSSI_MAX_ATTEMPTS - $state['count']) . '회';
-    }
-    if ($lock) {
-        fclose($lock);
+        $_SESSION = ['csrf' => bin2hex(random_bytes(32)), 'version' => $version,
+            'expires' => time() + ROSSI_CBT_SECONDS];
+        cbt_redirect($route);
     }
     session_write_close();
-    $blocked = !empty($state['permanently_blocked']) || ($state['blocked_until'] ?? 0) > $now;
-    if (!empty($state['permanently_blocked'])) {
+    cbt_show_login($api, $nonce, $salt, $csrf, $result);
+}
+
+function cbt_show_login(bool $api, string $nonce, string $salt, string $csrf, array $result): void
+{
+    $status = $result['status'];
+    $blocked = in_array($status, ['blocked', 'permanently-blocked'], true);
+    $error = '';
+    if ($status === 'permanently-blocked') {
         http_response_code(403);
-        $error = '반복된 로그인 실패로 CBT 접근이 차단되었습니다.';
-    } elseif ($blocked) {
-        $wait = $state['blocked_until'] - $now;
+        $error = '이 IP의 CBT 접근이 영구 차단되었습니다. 해제하려면 관리자에게 문의해 주세요.';
+    } elseif ($status === 'blocked') {
+        $wait = $result['blocked_seconds'];
         http_response_code(429);
         header('Retry-After: ' . $wait);
         $error = '시도 횟수를 초과했습니다. 약 ' . (int) ceil($wait / 60) . '분 뒤 다시 시도하세요.';
+    } elseif ($status === 'wrong') {
+        http_response_code(401);
+        $error = '비밀번호가 올바르지 않습니다. 남은 시도 ' . $result['remaining'] . '회';
     }
     require __DIR__ . '/cbt-login.php';
 }

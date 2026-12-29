@@ -12,13 +12,13 @@ http_response_code(403);
 
 $securityDir = rossi_security_dir();
 $attemptDir = $securityDir . '/attempts';
-if (!is_dir($attemptDir) && !@mkdir($attemptDir, 0700, true) && !is_dir($attemptDir)) {
+if (is_link($attemptDir) || (!is_dir($attemptDir) && !@mkdir($attemptDir, 0700, true) && !is_dir($attemptDir))) {
     exit("Forbidden\n");
 }
 
-$ip = (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
-$requestTarget = (string) ($_SERVER['REQUEST_URI'] ?? '/');
-$attemptPath = $attemptDir . '/' . hash('sha256', $ip) . '.json';
-rossi_record_probe($attemptPath, time(), $requestTarget);
+$attemptPath = rossi_attempt_path($attemptDir, $_SERVER['REMOTE_ADDR'] ?? '');
+if ($attemptPath !== null) {
+    rossi_record_probe($attemptPath, time());
+}
 
 exit("Forbidden\n");

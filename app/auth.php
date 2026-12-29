@@ -2,14 +2,8 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/private-dir.php';
+require_once __DIR__ . '/attempts.php';
 
-const ROSSI_MAX_ATTEMPTS = 5;
-const ROSSI_ATTEMPT_WINDOW = 900;
-const ROSSI_BLOCK_SECONDS = 1800;
-const ROSSI_MAX_LOCKOUTS = 3;
-const ROSSI_LOCKOUT_WINDOW = 604800;
-const ROSSI_MAX_PROBES = 2;
-const ROSSI_PROBE_WINDOW = 600;
 const ROSSI_SESSION_SECONDS = 43200;
 
 function rossi_security_dir(): string
@@ -22,114 +16,34 @@ function rossi_security_dir(): string
     return rossi_private_dir();
 }
 
-function rossi_read_attempt(string $path): array
+// Browsers can send Origin: null with a no-referrer policy. The session token is still required.
+function rossi_login_origin_allowed(bool $secure): bool
 {
-    $handle = @fopen($path, 'rb');
-    if ($handle === false) {
-        return [];
-    }
-
-    flock($handle, LOCK_SH);
-    $contents = stream_get_contents($handle);
-    flock($handle, LOCK_UN);
-    fclose($handle);
-
-    $decoded = json_decode((string) $contents, true);
-    return is_array($decoded) ? $decoded : [];
+    $origin = $secure ? 'https://rossiuk.xyz' : 'http://' . ($_SERVER['HTTP_HOST'] ?? '');
+    return ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? 'same-origin') === 'same-origin'
+        && in_array($_SERVER['HTTP_ORIGIN'] ?? '', ['', 'null', $origin], true);
 }
 
-function rossi_record_failure(string $path, int $now): ?array
+function rossi_password_hashes(array $config): array
 {
-    $handle = @fopen($path, 'c+');
-    if ($handle === false || !flock($handle, LOCK_EX)) {
-        if (is_resource($handle)) {
-            fclose($handle);
-        }
-        return null;
+    $hashes = $config['password_hashes'] ?? [];
+    if (!is_array($hashes)) {
+        $hashes = [];
     }
-
-    rewind($handle);
-    $decoded = json_decode((string) stream_get_contents($handle), true);
-    $state = is_array($decoded) ? $decoded : [];
-    $windowStarted = (int) ($state['window_started'] ?? 0);
-    $count = (int) ($state['count'] ?? 0);
-    if ($windowStarted === 0 || $now - $windowStarted > ROSSI_ATTEMPT_WINDOW) {
-        $windowStarted = $now;
-        $count = 0;
-    }
-
-    $count++;
-    $blockedUntil = 0;
-    $permanentlyBlocked = !empty($state['permanently_blocked']);
-    $lockoutCount = (int) ($state['lockout_count'] ?? 0);
-    $lockoutWindowStarted = (int) ($state['lockout_window_started'] ?? 0);
-
-    if ($count >= ROSSI_MAX_ATTEMPTS) {
-        if ($lockoutWindowStarted === 0 || $now - $lockoutWindowStarted > ROSSI_LOCKOUT_WINDOW) {
-            $lockoutWindowStarted = $now;
-            $lockoutCount = 0;
-        }
-
-        $lockoutCount++;
-        $permanentlyBlocked = $lockoutCount >= ROSSI_MAX_LOCKOUTS;
-        $blockedUntil = $permanentlyBlocked ? 0 : $now + ROSSI_BLOCK_SECONDS;
-    }
-
-    $state['count'] = $count;
-    $state['window_started'] = $windowStarted;
-    $state['blocked_until'] = $blockedUntil;
-    $state['lockout_count'] = $lockoutCount;
-    $state['lockout_window_started'] = $lockoutWindowStarted;
-    $state['permanently_blocked'] = $permanentlyBlocked;
-    $state['updated_at'] = $now;
-
-    ftruncate($handle, 0);
-    rewind($handle);
-    $written = fwrite($handle, json_encode($state, JSON_UNESCAPED_SLASHES));
-    fflush($handle);
-    flock($handle, LOCK_UN);
-    fclose($handle);
-    @chmod($path, 0600);
-
-    return $written === false ? null : $state;
+    $hashes[] = $config['password_hash'] ?? null; // Legacy single-password settings.
+    return array_values(array_unique(array_filter($hashes, static fn($hash): bool =>
+        is_string($hash) && !empty(password_get_info($hash)['algo']))));
 }
 
-function rossi_record_probe(string $path, int $now, string $requestTarget): ?array
+function rossi_password_matches(string $password, array $hashes): bool
 {
-    $handle = @fopen($path, 'c+');
-    if ($handle === false || !flock($handle, LOCK_EX)) {
-        if (is_resource($handle)) {
-            fclose($handle);
-        }
-        return null;
+    $matches = false;
+    foreach ($hashes as $hash) {
+        // Reject a truncated bcrypt comparison. Always check every configured hash.
+        $fits = password_get_info($hash)['algo'] !== PASSWORD_BCRYPT || strlen($password) <= 72;
+        $matches = (password_verify($fits ? $password : '', $hash) && $fits) || $matches;
     }
-
-    rewind($handle);
-    $decoded = json_decode((string) stream_get_contents($handle), true);
-    $state = is_array($decoded) ? $decoded : [];
-    $probeWindowStarted = (int) ($state['probe_window_started'] ?? 0);
-    $probeCount = (int) ($state['probe_count'] ?? 0);
-    if ($probeWindowStarted === 0 || $now - $probeWindowStarted > ROSSI_PROBE_WINDOW) {
-        $probeWindowStarted = $now;
-        $probeCount = 0;
-    }
-
-    $probeCount++;
-    $state['probe_count'] = $probeCount;
-    $state['probe_window_started'] = $probeWindowStarted;
-    $state['last_probe'] = substr($requestTarget, 0, 200);
-    $state['permanently_blocked'] = !empty($state['permanently_blocked']) || $probeCount >= ROSSI_MAX_PROBES;
-    $state['updated_at'] = $now;
-
-    ftruncate($handle, 0);
-    rewind($handle);
-    $written = fwrite($handle, json_encode($state, JSON_UNESCAPED_SLASHES));
-    fflush($handle);
-    flock($handle, LOCK_UN);
-    fclose($handle);
-    @chmod($path, 0600);
-
-    return $written === false ? null : $state;
+    return $matches;
 }
 
 function rossi_page_policy(string $nonce, string $view = 'page', bool $allowForms = true): void
@@ -161,27 +75,24 @@ function rossi_auth_gate(bool $returnToSplit = false): array
     }
 
     $config = require $configPath;
-    $passwordHashes = [];
-    if (is_array($config)) {
-        $configuredHashes = $config['password_hashes'] ?? [];
-        if (is_array($configuredHashes)) {
-            foreach ($configuredHashes as $configuredHash) {
-                if (is_string($configuredHash) && password_get_info($configuredHash)['algo'] !== 0) {
-                    $passwordHashes[] = $configuredHash;
-                }
-            }
-        }
-
-        // v1.6.4 이전에 만든 설정도 그대로 로그인할 수 있도록 유지합니다.
-        $legacyHash = (string) ($config['password_hash'] ?? '');
-        if ($legacyHash !== '' && password_get_info($legacyHash)['algo'] !== 0) {
-            $passwordHashes[] = $legacyHash;
-        }
-    }
-    $passwordHashes = array_values(array_unique($passwordHashes));
+    $passwordHashes = is_array($config) ? rossi_password_hashes($config) : [];
     if ($passwordHashes === []) {
         http_response_code(503);
         return ['status' => 'setup', 'nonce' => $nonce];
+    }
+
+    $attemptDir = $securityDir . '/attempts';
+    $path = rossi_attempt_path($attemptDir, $_SERVER['REMOTE_ADDR'] ?? '');
+    if ($path === null || (!is_dir($attemptDir) && !@mkdir($attemptDir, 0700, true) && !is_dir($attemptDir))
+        || is_link($attemptDir) || !is_readable($attemptDir) || !is_writable($attemptDir)) {
+        http_response_code(503);
+        return ['status' => 'storage-error', 'nonce' => $nonce];
+    }
+
+    $result = rossi_login_status($path);
+    if (in_array($result['status'], ['storage-error', 'permanently-blocked'], true)) {
+        http_response_code($result['status'] === 'storage-error' ? 503 : 403);
+        return $result + ['nonce' => $nonce];
     }
 
     $sessionDir = $securityDir . '/sessions';
@@ -189,7 +100,11 @@ function rossi_auth_gate(bool $returnToSplit = false): array
         http_response_code(503);
         return ['status' => 'storage-error', 'nonce' => $nonce];
     }
-    @chmod($sessionDir, 0700);
+    if (is_link($sessionDir) || !is_writable($sessionDir)
+        || ((@fileperms($sessionDir) & 0777) !== 0700 && !@chmod($sessionDir, 0700))) {
+        http_response_code(503);
+        return ['status' => 'storage-error', 'nonce' => $nonce];
+    }
     if (ini_set('session.save_path', $sessionDir) === false || ini_set('session.gc_maxlifetime', (string) ROSSI_SESSION_SECONDS) === false) {
         http_response_code(503);
         return ['status' => 'storage-error', 'nonce' => $nonce];
@@ -204,136 +119,88 @@ function rossi_auth_gate(bool $returnToSplit = false): array
         'httponly' => true,
         'samesite' => 'Strict',
     ]);
-    session_start();
+    if (!session_start(['use_strict_mode' => 1, 'use_only_cookies' => 1])) {
+        http_response_code(503);
+        return ['status' => 'storage-error', 'nonce' => $nonce];
+    }
 
     if (!isset($_SESSION['csrf'])) {
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
     }
 
     $now = time();
+    $version = hash('sha256', implode("\n", $passwordHashes));
     $authenticated = !empty($_SESSION['authenticated']);
     $lastActivity = (int) ($_SESSION['last_activity'] ?? 0);
-    if ($authenticated && ($lastActivity === 0 || $now - $lastActivity > ROSSI_SESSION_SECONDS)) {
+    if ($authenticated && ($lastActivity === 0 || $now - $lastActivity >= ROSSI_SESSION_SECONDS
+        || ($_SESSION['version'] ?? null) !== $version)) {
         $_SESSION = [];
-        session_regenerate_id(true);
+        if (!session_regenerate_id(true)) {
+            http_response_code(503);
+            return ['status' => 'storage-error', 'nonce' => $nonce];
+        }
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
         $authenticated = false;
     }
 
-    $attemptDir = $securityDir . '/attempts';
-    if (!is_dir($attemptDir) && !@mkdir($attemptDir, 0700, true) && !is_dir($attemptDir)) {
-        http_response_code(503);
-        return ['status' => 'storage-error', 'nonce' => $nonce];
-    }
-
-    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
-    $attemptPath = $attemptDir . '/' . hash('sha256', $ip) . '.json';
-    $state = rossi_read_attempt($attemptPath);
-    if (!empty($state['permanently_blocked'])) {
+    $post = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+    $action = $post ? ($_POST['action'] ?? '') : '';
+    $csrf = (string) $_SESSION['csrf'];
+    $validToken = is_string($_POST['csrf'] ?? null) && hash_equals($csrf, $_POST['csrf']);
+    $login = $post && ($action === 'login' || array_key_exists('password', $_POST));
+    if (($login || $action === 'logout') && !rossi_login_origin_allowed($secure)) {
         http_response_code(403);
-        return ['status' => 'permanently-blocked', 'nonce' => $nonce];
+        return ['status' => 'login', 'nonce' => $nonce, 'csrf' => $csrf,
+            'error' => '요청을 확인할 수 없습니다. 페이지를 새로고침해 주세요.'];
+    }
+    if ($action === 'logout' && $authenticated && $validToken) {
+        $_SESSION = [];
+        session_destroy();
+        header('Location: ' . $destination, true, 303);
+        exit;
     }
 
+    if (!$authenticated && $login) {
+        $password = $_POST['password'] ?? null;
+        $valid = $action === 'login' && $validToken && is_string($password) && $password !== ''
+            && strlen($password) <= 4096 && !str_contains($password, "\0") && preg_match('//u', $password);
+        $result = rossi_check_login($path, $valid,
+            static fn(): bool => rossi_password_matches($password, $passwordHashes));
+        $status = $result['status'];
+        if ($status === 'storage-error' || $status === 'permanently-blocked') {
+            http_response_code($status === 'storage-error' ? 503 : 403);
+            return $result + ['nonce' => $nonce];
+        }
+    }
+    $status = $result['status'];
     if ($authenticated) {
         $_SESSION['last_activity'] = $now;
+        return ['status' => 'authenticated', 'nonce' => $nonce, 'csrf' => $csrf];
     }
-
-    $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-    $action = (string) ($_POST['action'] ?? '');
-    $csrf = (string) ($_POST['csrf'] ?? '');
-
-    if ($method === 'POST' && $action === 'logout' && $authenticated) {
-        if (hash_equals((string) $_SESSION['csrf'], $csrf)) {
-            $_SESSION = [];
-            session_destroy();
-            header('Location: ' . $destination, true, 303);
-            exit;
+    if ($status === 'accepted') {
+        if (!session_regenerate_id(true)) {
+            http_response_code(503);
+            return ['status' => 'storage-error', 'nonce' => $nonce];
         }
+        $_SESSION = ['authenticated' => true, 'version' => $version,
+            'last_activity' => $now, 'csrf' => bin2hex(random_bytes(32))];
+        header('Location: ' . $destination, true, 303);
+        exit;
     }
-
-    if ($authenticated) {
-        return [
-            'status' => 'authenticated',
-            'nonce' => $nonce,
-            'csrf' => (string) $_SESSION['csrf'],
-        ];
-    }
-
-    $blockedUntil = (int) ($state['blocked_until'] ?? 0);
-    $error = '';
-    $remaining = max(0, ROSSI_MAX_ATTEMPTS - (int) ($state['count'] ?? 0));
-
-    if ($blockedUntil > $now) {
-        $retry = $blockedUntil - $now;
+    if ($status === 'blocked') {
         http_response_code(429);
-        header('Retry-After: ' . $retry);
-        return [
-            'status' => 'blocked',
-            'nonce' => $nonce,
-            'csrf' => (string) $_SESSION['csrf'],
-            'blocked_seconds' => $retry,
-        ];
+        header('Retry-After: ' . $result['blocked_seconds']);
+        return $result + ['nonce' => $nonce];
     }
 
-    if ($method === 'POST' && $action === 'login') {
-        if (!hash_equals((string) $_SESSION['csrf'], $csrf)) {
-            http_response_code(403);
-            $error = '요청이 만료되었습니다. 페이지를 새로고침해 주세요.';
-        } else {
-            $password = (string) ($_POST['password'] ?? '');
-            if (strlen($password) > 4096) {
-                $password = '';
-            }
-
-            $passwordMatches = false;
-            foreach ($passwordHashes as $passwordHash) {
-                // 모든 해시를 확인해 어느 비밀번호가 사용됐는지 외부에 드러나지 않게 합니다.
-                $passwordMatches = password_verify($password, $passwordHash) || $passwordMatches;
-            }
-
-            if ($passwordMatches) {
-                @unlink($attemptPath);
-                session_regenerate_id(true);
-                $_SESSION['authenticated'] = true;
-                $_SESSION['last_activity'] = $now;
-                $_SESSION['csrf'] = bin2hex(random_bytes(32));
-                header('Location: ' . $destination, true, 303);
-                exit;
-            }
-
-            $state = rossi_record_failure($attemptPath, $now);
-            if ($state === null) {
-                http_response_code(503);
-                return ['status' => 'storage-error', 'nonce' => $nonce];
-            }
-
-            $remaining = max(0, ROSSI_MAX_ATTEMPTS - (int) $state['count']);
-            if ($state['blocked_until'] > $now) {
-                http_response_code(429);
-                header('Retry-After: ' . ROSSI_BLOCK_SECONDS);
-                return [
-                    'status' => 'blocked',
-                    'nonce' => $nonce,
-                    'csrf' => (string) $_SESSION['csrf'],
-                    'blocked_seconds' => ROSSI_BLOCK_SECONDS,
-                ];
-            }
-
-            if (!empty($state['permanently_blocked'])) {
-                http_response_code(403);
-                return ['status' => 'permanently-blocked', 'nonce' => $nonce];
-            }
-
-            http_response_code(401);
-            $error = '비밀번호가 올바르지 않습니다.';
-        }
+    $error = '';
+    if ($status === 'invalid') {
+        http_response_code(403);
+        $error = '요청이 만료되었습니다. 페이지를 새로고침해 주세요.';
+    } elseif ($status === 'wrong') {
+        http_response_code(401);
+        $error = '비밀번호가 올바르지 않습니다.';
     }
-
-    return [
-        'status' => 'login',
-        'nonce' => $nonce,
-        'csrf' => (string) $_SESSION['csrf'],
-        'error' => $error,
-        'remaining' => $remaining,
-    ];
+    return ['status' => 'login', 'nonce' => $nonce, 'csrf' => $csrf,
+        'error' => $error, 'remaining' => $result['remaining']];
 }

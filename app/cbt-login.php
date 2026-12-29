@@ -22,8 +22,9 @@ $buttonText = $api ? '실행판 받으러 가기' : '편집기 열기';
     body { margin:0; min-height:100vh; min-height:100svh; padding:clamp(22px,6vw,60px); display:grid; place-items:center }
     main { width:min(100%,390px); min-width:0; word-break:keep-all }
     header { display:flex; align-items:center; gap:14px; font-size:19px; font-weight:850; letter-spacing:-.045em }
-    header span,small { color:#d7ff5f }
-    small { border:1px solid #43532c; padding:2px 8px; font:600 12px/1.6 ui-monospace,monospace; letter-spacing:.06em }
+    header span,header small { color:#d7ff5f }
+    header small { border:1px solid #43532c; padding:2px 8px; font:600 12px/1.6 ui-monospace,monospace; letter-spacing:.06em }
+    form small { font-size:13px; color:#bcc4b6 }
     h1 { font-size:clamp(29px,7.6vw,40px); line-height:1.2; margin:clamp(24px,7vh,48px) 0 12px; letter-spacing:-.06em }
     p { color:#bcc4b6; font-size:15px; margin:0 }
     form { display:grid; gap:10px; margin-top:32px }
@@ -43,15 +44,16 @@ $buttonText = $api ? '실행판 받으러 가기' : '편집기 열기';
 <main>
   <header><div>ROSSI<span>•</span>TOOLS</div><small>CBT</small></header>
   <h1><?= $api ? 'API 검증 도구' : '자동화 작성 도구' ?></h1>
+  <?php if (!$blocked): ?>
   <p><?= $api ? 'API DEV에서 사용하던 비밀번호를 입력하세요. 로그인하면 사내망과 로컬 개발 서버를 테스트할 실행판을 받을 수 있습니다.'
       : '비공개 테스트에 참여하려면 자동화 DEV에서 사용하던 비밀번호를 입력하세요.' ?></p>
-  <?php if (!$blocked): ?>
   <form id="cbt-login" method="post" action="<?= $route ?>" data-salt="<?= $salt ?>">
     <input type="hidden" name="action" value="login">
     <input type="hidden" name="csrf" value="<?= $csrf ?>">
     <label for="password">CBT 비밀번호</label>
-    <input type="password" id="password" autocomplete="current-password" maxlength="128" required autofocus aria-describedby="error">
+    <input type="password" id="password" autocomplete="current-password" maxlength="128" required autofocus aria-describedby="error warning">
     <button type="submit" disabled><?= $buttonText ?></button>
+    <small id="warning">짧은 시간에 실패가 반복되면 IP가 영구 차단될 수 있습니다.</small>
     <noscript>비밀번호를 확인하려면 JavaScript를 켜 주세요.</noscript>
   </form>
   <?php endif; ?>

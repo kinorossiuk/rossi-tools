@@ -281,10 +281,11 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
         <input type="hidden" name="action" value="login">
         <input type="hidden" name="csrf" value="<?= e((string) $auth['csrf']) ?>">
         <label for="password">PASSWORD</label>
-        <input id="password" name="password" type="password" required autofocus autocomplete="current-password" maxlength="4096">
+        <input id="password" name="password" type="password" required autofocus autocomplete="current-password" maxlength="4096" aria-describedby="attempts warning">
         <?php if (!empty($auth['error'])): ?><p class="error" role="alert"><?= e((string) $auth['error']) ?></p><?php endif; ?>
         <button class="primary" type="submit">접속하기</button>
-        <p class="hint">남은 시도: <?= (int) ($auth['remaining'] ?? 0) ?> / 5</p>
+        <p class="hint" id="attempts">남은 로그인 시도 <?= (int) ($auth['remaining'] ?? 0) ?> / <?= ROSSI_MAX_ATTEMPTS ?>회</p>
+        <p class="hint" id="warning">짧은 시간에 실패가 반복되면 IP가 영구 차단될 수 있습니다.</p>
       </form>
     <?php elseif ($status === 'blocked'): ?>
       <div class="mark">ROSSI TOOLS / BLOCKED</div><h1>Access<br>blocked.</h1>
@@ -292,7 +293,7 @@ if ($isSplit || ($status === 'authenticated' && $currentTool !== '')) {
       <p class="status-line">재시도 가능: 약 <?= max(1, (int) ceil(((int) $auth['blocked_seconds']) / 60)) ?>분 후</p>
     <?php elseif ($status === 'permanently-blocked'): ?>
       <div class="mark">ROSSI TOOLS / FORBIDDEN</div><h1>Access<br>denied.</h1>
-      <p>비정상적인 반복 로그인 시도로 이 IP의 접근이 차단되었습니다.</p>
+      <p>이 IP의 접근이 영구 차단되었습니다. 해제하려면 관리자에게 문의해 주세요.</p>
     <?php else: ?>
       <div class="mark">ROSSI TOOLS / OFFLINE</div><h1>Setup<br>required.</h1>
       <p><?= $status === 'storage-error' ? '로그인 보안 저장소를 사용할 수 없습니다.' : '사이트 보안 설정이 아직 완료되지 않았습니다.' ?></p>
