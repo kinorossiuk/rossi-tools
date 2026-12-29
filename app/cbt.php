@@ -3,8 +3,7 @@ declare(strict_types=1);
 
 const ROSSI_CBT_EDITOR = '965ded9f10cf48cc13a07b693384a9bf3e927b48e02888cb1c0bb4d6c1e3c1ed';
 const ROSSI_CBT_PATH = '/cbt/automation/';
-const ROSSI_CBT_API_PAGE = '04e7bdb809c037c102786aa8710df731792820ae19658045690c96b6d6254930';
-const ROSSI_CBT_API_ZIP = '937a40dde21f6ae812e4c7c696acfed0e420ac00cfd76aa4be6df295f671f851';
+const ROSSI_CBT_API_PAGE = '251fc3cbc49696712c4fdf314f70c6892e0f0177148ff6235c16a430c9ef34dd';
 const ROSSI_CBT_SECONDS = 24 * 60 * 60;
 
 function cbt_stop(int $status): never
@@ -94,7 +93,8 @@ function rossi_cbt(): void
     header('Cross-Origin-Opener-Policy: same-origin');
     header('Cross-Origin-Resource-Policy: same-origin');
     header('Cache-Control: no-store, private');
-    header("Content-Security-Policy: default-src 'none'; script-src 'nonce-{$nonce}'; style-src 'nonce-{$nonce}'; img-src data:; frame-ancestors 'none'; connect-src 'none'; base-uri 'none'; form-action 'self'");
+    $policy = "Content-Security-Policy: default-src 'none'; script-src 'nonce-{$nonce}'; style-src 'nonce-{$nonce}'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; connect-src ";
+    header($policy . "'none'");
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
     if (!in_array($method, ['GET', 'POST', 'HEAD'], true)) {
         cbt_stop(405);
@@ -168,28 +168,22 @@ function rossi_cbt(): void
         cbt_end_session();
         cbt_redirect($route);
     }
-    if ($action === 'download' && (!$api || !isset($_SESSION['expires']))) {
+    if ($action === 'download') {
         cbt_stop(403);
     }
     $active = isset($_SESSION['expires']) && $_SESSION['version'] === $version;
     if ($active) {
         $ttl = $_SESSION['expires'] - $now;
         session_write_close();
-        if ($api && $action === 'download') {
-            $zip = cbt_private_read($base . ROSSI_CBT_API_ZIP . '.zip', 1024 * 1024);
-            if (!hash_equals(ROSSI_CBT_API_ZIP, hash('sha256', $zip))) {
-                cbt_stop(503);
-            }
-            header('Content-Type: application/zip');
-            header('Content-Disposition: attachment; filename="Rossi-API.zip"');
-            header('Content-Length: ' . strlen($zip));
-            echo $zip;
-            return;
-        }
         $digest = $api ? ROSSI_CBT_API_PAGE : ROSSI_CBT_EDITOR;
         $html = cbt_private_read($base . $digest . '.html', 512 * 1024);
         if (!hash_equals($digest, hash('sha256', $html))) {
             cbt_stop(503);
+        }
+        if ($api) {
+            // The verified private page sends requests from the browser directly.
+            header($policy . "'self' https: http:");
+            header('X-Rossi-Workspace: api');
         }
         echo strtr($html, ['@@NONCE@@' => $nonce, '@@CSRF@@' => $csrf, '@@TTL@@' => (string) $ttl]);
         return;

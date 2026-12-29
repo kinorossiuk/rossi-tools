@@ -93,6 +93,21 @@ def csrf(body):
     return match[1].decode()
 
 
+def check_api_editor(editor, headers):
+    nonce = re.search(rb'<style nonce="([a-f0-9]{32})">', editor)
+    ttl = re.search(rb'data-ttl="([0-9]{1,5})"', editor)
+    policy = headers.get("Content-Security-Policy", "")
+    require(nonce and ttl and 0 < int(ttl[1]) <= 86400 and headers.get("X-Rossi-Workspace") == "api"
+            and "connect-src 'self' https: http:" in policy and "frame-ancestors 'none'" in policy
+            and f"script-src 'nonce-{nonce[1].decode()}'" in policy and headers.get("Referrer-Policy") == "no-referrer"
+            and headers.get_content_type() == "text/html" and not headers.get("Content-Disposition")
+            and b'id="send"' in editor and b'id="share"' in editor and b'Rossi-API.zip' not in editor,
+            "API CBT 화면 또는 브라우저 접근 정책 확인 실패")
+    expected = Path("tmp/cbt-api.html").read_bytes()
+    expected = expected.replace(b"@@NONCE@@", nonce[1]).replace(b"@@TTL@@", ttl[1]).replace(b"@@CSRF@@", csrf(editor).encode())
+    require(editor == expected, "API CBT 웹 편집기 대조 실패")
+
+
 def verify(salt, credential, wait):
     for _ in range(30 if wait else 1):
         status, headers, page = request("GET")
@@ -102,7 +117,8 @@ def verify(salt, credential, wait):
             time.sleep(2)
     else:
         raise SystemExit("CBT 인증 설정이 DEV와 다르거나 사용 불가")
-    require(b'id="cbt-login"' in page and b'id="composer"' not in page and b'id="download"' not in page
+    require(b'id="cbt-login"' in page and b'id="composer"' not in page and b'data-mode="browser"' not in page
+            and headers.get("X-Rossi-Workspace") is None and "connect-src 'none'" in headers.get("Content-Security-Policy", "")
             and f'action="{ROUTE}"'.encode() in page, "로그인 화면 격리 확인 실패")
     before = cookie(headers)
     status, headers, _ = request("POST", {"action": "login", "csrf": csrf(page), "cbt_key": credential}, before)
@@ -111,25 +127,23 @@ def verify(salt, credential, wait):
     require(active != before, "CBT 세션 갱신 확인 실패")
     require("max-age=86400" in headers.get("Set-Cookie", "").lower(), "CBT 24시간 세션 확인 실패")
     status, headers, editor = request("GET", headers=active)
-    require(status == 200 and (b'id="download"' in editor if ROUTE == API_ROUTE
+    require(status == 200 and (b'data-mode="browser"' in editor if ROUTE == API_ROUTE
                                else b'id="composer"' in editor and b'id="try-demo"' in editor)
             and b"@@NONCE@@" not in editor and b"no-store" in headers["Cache-Control"].encode()
             and b'id="cbt-login"' not in editor, "인증 후 CBT 화면 확인 실패")
     try:
         if ROUTE == API_ROUTE:
-            expected = Path("tmp/Rossi-API.zip").read_bytes()
-            status, headers, data = request("POST", {"action": "download", "csrf": csrf(editor)}, active)
-            require(status == 200 and data == expected and hashlib.sha256(data).hexdigest().encode() in editor
-                    and headers.get_content_type() == "application/zip"
-                    and headers.get("Content-Disposition") == 'attachment; filename="Rossi-API.zip"'
-                    and "no-store" in headers.get("Cache-Control", ""), "API 실행판 다운로드 대조 실패")
-            print("API CBT 인증 후 다운로드, 파일 이름 및 ZIP 전체 일치", flush=True)
+            check_api_editor(editor, headers)
+            status, headers, data = request("HEAD", headers=active)
+            require(status == 200 and headers.get("X-Rossi-Workspace") == "api" and not data
+                    and "no-store" in headers.get("Cache-Control", ""), "API CBT 세션 확인 실패")
+            print("API CBT 인증 후 웹 편집기 전체 일치, 세션 확인 성공", flush=True)
     finally:
         status, _, _ = request("POST", {"action": "logout", "csrf": csrf(editor)}, active)
         require(status == 303, "CBT 종료 실패")
     status, _, page = request("GET", headers=active)
     require(status == 200 and b'id="cbt-login"' in page and b'id="composer"' not in page
-            and b'id="download"' not in page, "종료한 세션 확인 실패")
+            and b'data-mode="browser"' not in page, "종료한 세션 확인 실패")
     print("CBT 운영 HTTPS 로그인, 24시간 세션 갱신 및 로그아웃 검증 완료")
 
 

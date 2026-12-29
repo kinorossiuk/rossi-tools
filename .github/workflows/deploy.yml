@@ -51,7 +51,7 @@ jobs:
         run: |
           sh bin/package-web.sh HEAD
           /usr/bin/python3 -IB bin/build-cbt.py
-          /usr/bin/python3 -IB bin/build-cbt-download.py
+          /usr/bin/python3 -IB bin/build-cbt-api.py
           /usr/bin/python3 -IB tests/cbt.py -b
 
   publish:
@@ -84,7 +84,7 @@ jobs:
           [[ -z "$enrollment" || "$enrollment" =~ ^[0-9a-f]{64}$ ]]
           [[ -z "$api_enrollment" || "$api_enrollment" =~ ^[0-9a-f]{64}$ ]]
           /usr/bin/python3 -IB bin/build-cbt.py
-          /usr/bin/python3 -IB bin/build-cbt-download.py
+          /usr/bin/python3 -IB bin/build-cbt-api.py
           previous_zip=$(sh bin/package-web.sh "$base_sha")
           release_zip=$(sh bin/package-web.sh "$release_sha")
           {

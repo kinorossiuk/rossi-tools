@@ -68,13 +68,19 @@ class EditorBuildTests(unittest.TestCase):
             self.assertEqual((state["count"], state["lockout_count"]), (5, 1))
             self.assertEqual(list(Path(root).glob("*.tmp")), [])
 
-    def test_api_download_template_and_local_only_zip(self):
+    def test_api_private_browser_editor(self):
         page = Path("tmp/cbt-api.html").read_text(encoding="utf-8")
-        self.assertIn(hashlib.sha256(Path("tmp/Rossi-API.zip").read_bytes()).hexdigest(), page)
-        self.assertEqual(page.count('action="/cbt/api/"'), 2)
-        self.assertEqual(page.count('name="csrf" value="@@CSRF@@"'), 2)
-        self.assertNotIn('action="/cbt/automation/"', page)
-        for script in re.findall(r'<script nonce="@@NONCE@@">(.*?)</script>', page, re.S):
+        self.assertEqual(page.count('action="/cbt/api/"'), 1)
+        self.assertEqual(page.count('name="csrf" value="@@CSRF@@"'), 1)
+        for marker in ['data-mode="browser"', 'id="send"', 'id="share"', 'id="save"', 'id="bindings"',
+                       'const ApiBrowser =', 'const ApiShare =', 'const ApiPortable =']:
+            self.assertIn(marker, page)
+        for marker in ['action="/cbt/automation/"', 'Rossi-API.zip', 'value="download"', 'const ApiLocal =',
+                       '/api/demo/', 'X-Rossi-API', '<script src=', 'href="app.css"', '설치 안내']:
+            self.assertNotIn(marker, page)
+        scripts = re.findall(r'<script nonce="@@NONCE@@">(.*?)</script>', page, re.S)
+        self.assertEqual(len(scripts), 1)
+        for script in scripts:
             subprocess.run(["node", "--check", "-"], input=script, text=True, check=True)
 
     def test_inline_scripts_and_installer_syntax(self):
@@ -217,10 +223,9 @@ class CbtTests(unittest.TestCase):
 
     def setup_api(self):
         page = Path("tmp/cbt-api.html").read_bytes()
-        self.archive = Path("tmp/Rossi-API.zip").read_bytes()
-        self.zip_path = self.root / ("cbt-api-" + hashlib.sha256(self.archive).hexdigest() + ".zip")
-        self.private(self.root / ("cbt-api-" + hashlib.sha256(page).hexdigest() + ".html"), page)
-        self.private(self.zip_path, self.archive)
+        self.api_page = page
+        self.api_path = self.root / ("cbt-api-" + hashlib.sha256(page).hexdigest() + ".html")
+        self.private(self.api_path, page)
         folder = self.root / ".local/state/rossi-preview"
         folder.mkdir(mode=0o700, parents=True)
         self.private(folder / "api.auth", self.synthetic_dev)
@@ -242,6 +247,10 @@ class CbtTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'action="/cbt/api/"', page)
         self.assertNotIn(b'Rossi-API.zip', page)
+        self.assertNotIn(b'data-mode="browser"', page)
+        self.assertNotIn('실행판'.encode(), page)
+        self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])
+        self.assertNotIn("X-Rossi-Workspace", headers)
         self.assertIn(b'rossiuk.xyz/cbt/api/v1', page)
         before = self.cookies(headers)
         status, headers, _ = self.api("POST", {"action": "login", "csrf": access.csrf(page),
@@ -255,13 +264,13 @@ class CbtTests(unittest.TestCase):
         self.assertTrue(active["Cookie"].startswith("ROSSIAPICBTSESSID="))
         status, headers, page = self.api(headers=active)
         self.assertEqual(status, 200)
-        self.assertIn(b'id="download"', page)
-        self.assertNotIn(b'@@', page)
+        self.assertIn(b'data-mode="browser"', page)
+        self.assertNotIn(b'@@NONCE@@', page)
         self.assertNotIn(b'id="composer"', page)
-        self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])
+        access.check_api_editor(page, headers)
         return active, access.csrf(page)
 
-    def test_api_authentication_download_and_logout(self):
+    def test_api_authentication_browser_only_and_logout(self):
         self.assertEqual(self.api()[0], 503)
         self.setup_api()
         self.assertEqual(self.fetch(route="/cbt/api")[1]["Location"], access.API_ROUTE)
@@ -272,14 +281,16 @@ class CbtTests(unittest.TestCase):
         self.assertEqual(self.api("POST", form, active)[0], 403)
         form["csrf"] = csrf
         self.assertEqual(self.api("POST", form, {**active, "Origin": "https://other.test"})[0], 403)
-        status, headers, data = self.api("POST", form, active)
+        self.assertEqual(self.api("POST", form, active)[0], 403)
+        status, headers, data = self.api("HEAD", headers=active)
         self.assertEqual(status, 200)
-        self.assertEqual(headers.get_content_type(), "application/zip")
-        self.assertEqual(headers["Content-Disposition"], 'attachment; filename="Rossi-API.zip"')
+        self.assertEqual(headers["X-Rossi-Workspace"], "api")
         self.assertIn("no-store", headers["Cache-Control"])
-        self.assertTrue(data == self.archive)
+        self.assertEqual(data, b"")
+        self.assertNotIn("Set-Cookie", headers)
         self.assertEqual(self.api("POST", {"action": "logout", "csrf": csrf}, active)[0], 303)
         self.assertEqual(self.api("POST", form, active)[0], 403)
+        self.assertNotIn("X-Rossi-Workspace", self.api("HEAD", headers=active)[1])
         self.assertIn(b'id="cbt-login"', self.api(headers=active)[2])
 
     def test_api_does_not_share_password_attempts_or_sessions_with_automation(self):
@@ -299,16 +310,18 @@ class CbtTests(unittest.TestCase):
 
     def test_api_expiry_and_tampered_artifacts_fail_closed(self):
         self.setup_api()
-        active, csrf = self.api_login()
-        form = {"action": "download", "csrf": csrf}
-        self.zip_path.chmod(0o644)
-        self.assertEqual(self.api("POST", form, active)[0], 503)
-        self.private(self.zip_path, self.archive[:-1])
-        self.assertEqual(self.api("POST", form, active)[0], 503)
-        self.private(self.zip_path, self.archive)
+        active, _ = self.api_login()
+        self.api_path.chmod(0o644)
+        self.assertEqual(self.api(headers=active)[0], 503)
+        self.private(self.api_path, self.api_page[:-1])
+        status, headers, _ = self.api("HEAD", headers=active)
+        self.assertEqual(status, 503)
+        self.assertNotIn("X-Rossi-Workspace", headers)
+        self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])
+        self.private(self.api_path, self.api_page)
         path = self.root / "cbt-api-sessions" / ("sess_" + active["Cookie"].split("=")[1])
         path.write_bytes(re.sub(rb"expires\|i:\d+;", b"expires|i:1;", path.read_bytes()))
-        self.assertEqual(self.api("POST", form, active)[0], 303)
+        self.assertEqual(self.api("HEAD", headers=active)[0], 303)
         self.assertIn(b'id="cbt-login"', self.api(headers=active)[2])
 
     def test_one_day_absolute_expiry_survives_reopening_without_extension(self):

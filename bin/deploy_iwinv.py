@@ -59,7 +59,8 @@ def package(path, commit):
                 check(not DEV_TOOL_ROUTE.search(data), f"운영 제외 도구 경로 발견 {name}")
                 check(not any(marker in data for marker in (
                     b"RossiScenario", b'data-mode="offline"', b"const ApiModel =", b"const ApiLibrary =",
-                    b'id="respondent"', b'Rossi-API.zip \xc2\xb7 ', b"@@SHA256@@")),
+                    b'id="respondent"', b'Rossi-API.zip \xc2\xb7 ', b"@@SHA256@@", b'data-mode="browser"',
+                    b"const ApiBrowser =", b"const ApiPortable =", b"const ApiShare =")),
                       "공개 패키지에 CBT 편집기 포함")
                 if name not in {".htaccess", "index.php", "app/cbt.php", "app/cbt-login.php"}:
                     check(not re.search(rb"cbt/(?:automation|api)\b", data, re.I), "운영 제외 도구 바로가기 발견")
@@ -189,12 +190,12 @@ def rollback(sftp, stage, attempted, old, new):
 class CbtRelease:
     """One isolated CBT profile, with content-addressed private files and optional enrollment."""
 
-    def __init__(self, release, editor, enrollment, *, api_zip=None):
-        self.prefix = "cbt-api" if api_zip is not None else "cbt"
+    def __init__(self, release, editor, enrollment, *, api=False):
+        self.prefix = "cbt-api" if api else "cbt"
         self.login = PRIVATE / f"{self.prefix}-login"
         digest = hashlib.sha256(editor).hexdigest()
         controller = release.get("app/cbt.php", b"")
-        kind = "API_PAGE" if api_zip is not None else "EDITOR"
+        kind = "API_PAGE" if api else "EDITOR"
         check(f"const ROSSI_CBT_{kind} = '{digest}';".encode() in controller
               and b'@@CSRF@@' in editor
               and b'assets/' not in editor and 0 < len(editor) <= 512 * 1024,
@@ -204,15 +205,12 @@ class CbtRelease:
         self.editor = editor
         self.path = PRIVATE / f"{self.prefix}-{digest}.html"
         self.files = [(self.path, editor, f"{self.prefix}-editor")]
-        if api_zip is None:
-            check(b'data-mode="offline"' in editor, "CBT 편집기 버전 확인 필요")
+        if api:
+            check(all(marker in editor for marker in (b'data-mode="browser"', b'id="send"', b'id="share"',
+                  b'action="/cbt/api/"')) and b'value="download"' not in editor and b'Rossi-API.zip' not in editor,
+                  "API CBT 웹 편집기 버전 확인 필요")
         else:
-            sha = hashlib.sha256(api_zip).hexdigest()
-            check(f"const ROSSI_CBT_API_ZIP = '{sha}';".encode() in controller
-                  and sha.encode() in editor and b'name="action" value="download"' in editor
-                  and api_zip.startswith(b"PK\x03\x04") and len(api_zip) <= 1024 * 1024,
-                  "API CBT 실행판 버전 확인 필요")
-            self.files.append((PRIVATE / f"cbt-api-{sha}.zip", api_zip, "cbt-api-zip"))
+            check(b'data-mode="offline"' in editor, "CBT 편집기 버전 확인 필요")
         self.previous = self.replacement = None
         self.added = []
 
@@ -296,7 +294,8 @@ def check_cbt_login(conn, route="/cbt/automation/"):
     headers, body = fetch(conn, route, 32768)
     policy = headers.get("Content-Security-Policy", "")
     check(b'id="cbt-login"' in body and b'type="password"' in body and b'id="composer"' not in body
-          and b'name="action" value="download"' not in body
+          and b'name="action" value="download"' not in body and b'data-mode="browser"' not in body
+          and headers.get("X-Rossi-Workspace") is None
           and (route != "/cbt/api/" or b'action="/cbt/api/"' in body)
           and headers.get_all("X-Frame-Options") == ["DENY"] and "frame-ancestors 'none'" in policy
           and "connect-src 'none'" in policy and "no-store" in headers.get("Cache-Control", ""),
@@ -394,8 +393,7 @@ def run():
     previous = package(os.environ["PREVIOUS_ZIP"], versions[0])
     release = package(os.environ["RELEASE_ZIP"], versions[1])
     cbt = CbtRelease(release, Path("tmp/cbt-editor.html").read_bytes(), os.environ.get("CBT_ENROLLMENT", ""))
-    api = CbtRelease(release, Path("tmp/cbt-api.html").read_bytes(), os.environ.get("CBT_API_ENROLLMENT", ""),
-                     api_zip=Path("tmp/Rossi-API.zip").read_bytes())
+    api = CbtRelease(release, Path("tmp/cbt-api.html").read_bytes(), os.environ.get("CBT_API_ENROLLMENT", ""), api=True)
     run_id = os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
     check(re.fullmatch(r"[0-9]+-[0-9]+", run_id), "실행 번호 불일치")
     stage = PRIVATE / ("backup-" + run_id)
@@ -404,7 +402,7 @@ def run():
         addresses = socket.getaddrinfo(host, 22, socket.AF_INET, socket.SOCK_STREAM)
         check({a[4][0] for a in addresses} == {IP}, f"서버 IP 불일치 {host}")
     verify_https({}, cbt="app/cbt.php" in previous and not cbt.enrollment,
-                 api=b"const ROSSI_CBT_API_ZIP" in previous.get("app/cbt.php", b"") and not api.enrollment, after=False)
+                 api=b"const ROSSI_CBT_API_PAGE" in previous.get("app/cbt.php", b"") and not api.enrollment, after=False)
     print("DNS 및 기존 운영 경로 HTTPS 확인 완료")
     with socket.create_connection((IP, 22), timeout=10) as sock, paramiko.Transport(sock) as ssh:
         ssh.get_security_options().key_types = ("ssh-ed25519",)

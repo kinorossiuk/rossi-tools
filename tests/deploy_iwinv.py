@@ -241,16 +241,13 @@ class DeployTests(unittest.TestCase):
         cbt = self.cbt("")
         deploy.put(self.sftp, cbt.login, self.cbt_record("2"), 0o600)
         deploy.put(self.sftp, cbt.path, cbt.editor, 0o600)
-        data = b"PK\x03\x04temporary fixture"
-        sha = hashlib.sha256(data).hexdigest()
-        page = b'@@CSRF@@ <input name="action" value="download">' + sha.encode()
-        self.new["app/cbt.php"] += (
-            f"const ROSSI_CBT_API_PAGE = '{hashlib.sha256(page).hexdigest()}';"
-            f"const ROSSI_CBT_API_ZIP = '{sha}';").encode()
+        page = b'@@CSRF@@ data-mode="browser" id="send" id="share" action="/cbt/api/"'
+        sha = hashlib.sha256(page).hexdigest()
+        self.new["app/cbt.php"] += f"const ROSSI_CBT_API_PAGE = '{sha}';".encode()
         ticket = "3" * 64
         with self.assertRaises(deploy.StopDeployment):
-            deploy.CbtRelease(self.new, page, ticket, api_zip=data[:-1])
-        api = deploy.CbtRelease(self.new, page, ticket, api_zip=data)
+            deploy.CbtRelease(self.new, page[:-1], ticket, api=True)
+        api = deploy.CbtRelease(self.new, page, ticket, api=True)
 
         def submit(_):
             token = self.sftp.path(deploy.PRIVATE / ("cbt-api-allow-" + ticket))
@@ -261,7 +258,8 @@ class DeployTests(unittest.TestCase):
         def verify(_, *, cbt, api):
             self.assertTrue(cbt and api)
             self.assertEqual(self.sftp.path(deploy.PRIVATE / "cbt-api-login").read_bytes(), self.cbt_record("3"))
-            self.assertEqual(self.sftp.path(deploy.PRIVATE / f"cbt-api-{sha}.zip").read_bytes(), data)
+            self.assertEqual(self.sftp.path(deploy.PRIVATE / f"cbt-api-{sha}.html").read_bytes(), page)
+            self.assertFalse(list(self.sftp.path(deploy.PRIVATE).glob("*.zip")))
             raise deploy.StopDeployment("API 확인 실패")
 
         with patch.object(deploy.time, "sleep", side_effect=submit), patch.object(deploy, "verify_https", side_effect=verify):
@@ -417,6 +415,10 @@ class DeployTests(unittest.TestCase):
     def test_private_editor_cannot_be_bundled_as_a_public_asset(self):
         for name, data in [("static/editor.js", b"const x = RossiScenario;"),
                            ("static/client.js", b"const ApiModel = {};"),
+                           ("static/browser.js", b"const ApiBrowser = {};"),
+                           ("static/portable.js", b"const ApiPortable = {};"),
+                           ("static/share.js", b"const ApiShare = {};"),
+                           ("app/cbt.php", b'<body data-mode="browser">'),
                            ("app/download.php", b"<code>@@SHA256@@</code>"),
                            ("app/cbt.php", b'<html data-mode="offline">')]:
             with self.assertRaisesRegex(deploy.StopDeployment, "CBT"):

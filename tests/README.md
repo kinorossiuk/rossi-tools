@@ -121,7 +121,7 @@ credentials or connect to production.
 
 ```bash
 python3 -IB bin/build-cbt.py
-python3 -IB bin/build-cbt-download.py
+python3 -IB bin/build-cbt-api.py
 python3 -IB tests/cbt.py -b
 python3 -IB tests/deploy_iwinv.py -b
 NODE_PATH=/tmp/rossi-browser-deps/node_modules CHROME_BIN=/usr/bin/google-chrome node --test tests/cbt.cjs
@@ -129,8 +129,11 @@ NODE_PATH=/tmp/rossi-browser-deps/node_modules CHROME_BIN=/usr/bin/google-chrome
 
 Set `PHP_BIN` for a custom PHP CLI. With all three Playwright browsers installed,
 set `ENGINES=chromium,firefox,webkit`. The API checks compare the authenticated
-download with the local ZIP, check session and guide isolation, and reject expired
-sessions and modified archives. The server tests verify one-time enrollment,
+editor against the private HTML, reject obsolete downloads, and verify the
+session-only HEAD check. A separate local server receives browser requests and
+exercises CORS, preflight, errors and cancellation. Tests cover encrypted storage,
+changing an environment value, importing from a link after login, JSON file
+transfer, and isolation of credentials between requests. The server tests verify one-time enrollment,
 rate limits, session isolation, expiry, logout, credential rotation and editor
 integrity. They check the inlined JavaScript and shell syntax. Browser tests
 cover URL pasting and protocol changes, per-target drafts, JSON round trips,

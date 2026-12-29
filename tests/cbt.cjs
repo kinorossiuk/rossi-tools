@@ -27,7 +27,7 @@ async function serve(t, api = false) {
   for (const file of ['index.php', 'app', 'static/scrypt-3.0.1.js']) {
     fs.cpSync(path.join(root, file), path.join(web, file), {recursive:true});
   }
-  const files = api ? ['cbt-api.html', 'Rossi-API.zip'] : ['cbt-editor.html'];
+  const files = api ? ['cbt-api.html'] : ['cbt-editor.html'];
   for (const file of files) {
     const data = fs.readFileSync(path.join(root, 'tmp', file));
     fs.writeFileSync(path.join(dir, prefix + hash(data) + path.extname(file)), data, {mode:0o600});
@@ -224,49 +224,320 @@ async function checkGuide(page, screenshot) {
   await page.click('#close');
 }
 
-for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
-  test(engine + ' API CBT login, authenticated ZIP, guides and logout', {timeout:60000}, async t => {
-    const url = await serve(t, true);
-    const browser = await playwright[engine].launch(engine === 'chromium' && process.env.CHROME_BIN
-      ? {executablePath: process.env.CHROME_BIN} : {});
-    t.after(() => browser.close());
-    const ctx = await browser.newContext({viewport:{width:1280,height:632}, locale:'ko-KR'});
-    const page = await ctx.newPage();
-    page.setDefaultTimeout(15000);
-    const errors = [];
-    page.on('pageerror', () => errors.push('pageerror'));
-    page.on('request', req => {
-      if (new URL(req.url()).origin !== new URL(url).origin) errors.push('external request');
-      if (req.method() === 'POST' && new URLSearchParams(req.postData()).has('password')) errors.push('password');
+async function fixtureApi(t, site) {
+  const requests = [];
+  let preflight = 0;
+  const server = require('node:http').createServer(async (req, res) => {
+    if (req.url !== '/denied') res.setHeader('Access-Control-Allow-Origin', site);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, x-case');
+    res.setHeader('Access-Control-Expose-Headers', 'x-result');
+    if (req.method === 'OPTIONS') {
+      preflight++;
+      res.writeHead(204).end();
+      return;
+    }
+    let body = '';
+    for await (const part of req) body += part;
+    requests.push({ method:req.method, path:req.url, body, headers:req.headers });
+    if (req.url === '/slow') return;
+    if (req.url === '/redirect') { res.writeHead(302, {Location:'/unexpected'}).end(); return; }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('X-Result', 'visible');
+    res.setHeader('X-Private', 'invisible');
+    res.statusCode = req.url === '/missing' ? 404 : req.method === 'POST' ? 201 : 200;
+    res.end(req.url === '/large' ? 'x'.repeat(2097153) :
+      JSON.stringify({ status: '접수', method: req.method, path: req.url, content:body ? JSON.parse(body) : null }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return { requests, origin: 'http://127.0.0.1:' + server.address().port, preflights: () => preflight };
+}
+
+async function testApiEditor(t, engine) {
+  const url = await serve(t, true);
+  const site = new URL(url).origin;
+  const target = await fixtureApi(t, site);
+  const browser = await playwright[engine].launch(engine === 'chromium' && process.env.CHROME_BIN
+    ? {executablePath:process.env.CHROME_BIN} : {});
+  t.after(() => browser.close());
+  const errors = [];
+  const vaultPass = randomBytes(18).toString('hex');
+  const privateValue = randomBytes(17).toString('hex');
+  const observe = page => {
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', e => {
+      // WebKit also reports the intentional cross-origin refusal as a page event.
+      if (engine === 'webkit' && e.message.includes(new URL(target.origin).host + '/denied due to access control checks')) return;
+      errors.push(e.message.slice(0, 100));
     });
-    await page.goto(url);
-    assert.equal(await page.locator('#download').count(), 0);
+    page.on('console', msg => {
+      if (msg.type() === 'error' && /Content.Security.Policy|Refused to|integrity/i.test(msg.text())) errors.push('CSP violation');
+    });
+    page.on('request', req => {
+      const addr = new URL(req.url());
+      if (addr.origin === target.origin || addr.protocol === 'blob:') return;
+      if (addr.origin !== site) errors.push('unexpected target');
+      const body = req.postData() || '';
+      if (addr.search || (req.method() === 'POST' &&
+        [...new URLSearchParams(body).keys()].some(name => !['csrf', 'action', 'cbt_key'].includes(name)))) errors.push('unexpected data');
+      if ([privateValue, vaultPass, target.origin, 'rossi-api=', '주문 추가'].some(v => (req.url() + body).includes(v))) {
+        errors.push('request data sent to CBT');
+      }
+    });
+  };
+  const login = async (page, address) => {
+    observe(page);
+    await page.goto(address);
+    assert.equal(await page.locator('#send').count(), 0);
+    assert.doesNotMatch(await page.innerText('body'), /실행판|설치|ZIP/);
     await page.fill('#password', password);
     await page.click('#cbt-login button');
-    await page.waitForSelector('#download');
-    assert.match(await page.innerText('#ttl'), /24시간/);
-    const session = (await ctx.cookies(url)).find(c => c.name === 'ROSSIAPICBTSESSID');
+    await page.waitForSelector('#send');
+    assert.match(await page.innerText('#link-state'), /24시간/);
+    const session = (await page.context().cookies(url)).find(c => c.name === 'ROSSIAPICBTSESSID');
     assert.ok(session.httpOnly && session.path === '/cbt/api/' && session.sameSite === 'Strict');
-    for (const [width, height, guide] of [[1280,632,'windows'], [780,630,'mac'], [360,730,'dex']]) {
-      await page.setViewportSize({width,height});
-      await page.click('[data-guide=' + guide + ']');
-      assert.ok(await page.isVisible('#' + guide));
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      if (process.env.CBT_SHOTS && engine === 'chromium') {
-        fs.mkdirSync(process.env.CBT_SHOTS, {recursive:true});
-        await page.screenshot({fullPage:true, path:path.join(process.env.CBT_SHOTS, 'api-' + guide + '.png')});
-      }
+    assert.equal(await page.locator('#download, [value=download]').count(), 0);
+  };
+  const ctx = await browser.newContext({viewport:{width:1280,height:632}, locale:'ko-KR'});
+  const page = await ctx.newPage();
+  const screenshot = async name => {
+    if (process.env.CBT_SHOTS && engine === 'chromium') {
+      fs.mkdirSync(process.env.CBT_SHOTS, {recursive:true});
+      await page.screenshot({fullPage:true, path:path.join(process.env.CBT_SHOTS, 'api-' + name + '.png')});
     }
-    const download = page.waitForEvent('download');
-    await page.click('#download');
-    const file = await download;
-    assert.equal(file.suggestedFilename(), 'Rossi-API.zip');
-    assert.ok(fs.readFileSync(await file.path()).equals(fs.readFileSync(path.join(root, 'tmp/Rossi-API.zip'))));
-    await page.click('header form button');
-    await page.waitForSelector('#cbt-login');
-    assert.equal(await page.locator('#download').count(), 0);
-    assert.deepEqual(errors, []);
-  });
+  };
+  const waitDialog = async (p, title) => p.waitForFunction(s => document.querySelector('#modal').open &&
+    document.querySelector('#dialog-title').textContent === s, title);
+  const submit = async p => {
+    await p.click('#confirm');
+    await p.waitForSelector('#modal', { state:'hidden' });
+  };
+  const varValue = async (p, key) => {
+    const keys = await p.locator('.env-vars [aria-label="변수 이름"]').evaluateAll(nodes => nodes.map(n => n.value));
+    assert.ok(keys.includes(key), 'missing variable ' + key);
+    return p.locator('.env-vars [aria-label="값"]').nth(keys.indexOf(key));
+  };
+  await login(page, url);
+  assert.equal(await page.inputValue('#url'), '');
+  assert.doesNotMatch(await page.innerText('body'), /바로 쓰는 예제|실행판|설치/);
+  for (const [width,height] of [[320,682], [360,730], [780,630], [1280,632]]) {
+    await page.setViewportSize({width,height});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'overflow ' + width);
+    assert.ok(await page.isVisible('#share'));
+    await screenshot('blank-' + width);
+  }
+  await page.fill('#name', '주문 추가');
+  await page.selectOption('#method', 'POST');
+  const template = '{{baseUrl}}/cbt/api/orders/{{id}}?lang=ko';
+  await page.fill('#url', template);
+  await page.click('[data-pane=headers]');
+  await page.fill('#headers [aria-label="헤더 이름"]', 'X-Case');
+  await page.fill('#headers [aria-label="값"]', 'qa-{{id}}');
+  await page.click('[data-pane=auth]');
+  await page.selectOption('#auth-type', 'bearer');
+  await page.fill('#auth-token', '{{token}}');
+  await page.click('[data-pane=body]');
+  await page.selectOption('#body-type', 'json');
+  await page.fill('#raw', '{"name":"머그컵","quantity":{{id}}}');
+  await page.click('[data-pane=checks]');
+  await page.click('#checks .add-line button');
+  await page.fill('#checks [aria-label="기대값"]', '201');
+  await page.click('#checks .add-line button');
+  await page.locator('#checks select').last().selectOption('equals');
+  await page.locator('#checks [aria-label="경로 또는 헤더"]').last().fill('$.content.quantity');
+  await page.locator('#checks [aria-label="기대값"]').last().fill('{{id}}');
+  await page.click('#send');
+  await page.waitForSelector('#empty.problem');
+  assert.equal(target.requests.length, 0);
+  await page.click('#bindings');
+  await page.fill('[aria-label="환경 이름"]', '테스트 환경');
+  for (const [key,value] of [['baseUrl',target.origin],['id','17'],['token',privateValue]]) {
+    await (await varValue(page, key)).fill(value);
+  }
+  await page.click('#confirm');
+  await waitDialog(page, '암호화 보관함 만들기');
+  await page.fill('[aria-label="보관함 비밀번호"]', vaultPass);
+  await page.fill('[aria-label="비밀번호 확인"]', vaultPass);
+  await submit(page);
+  await page.waitForFunction(() => !!document.querySelector('#env').value);
+  await page.click('#send');
+  await waitDialog(page, '처음 연결하는 서버');
+  assert.equal(target.requests.length, 0);
+  assert.ok((await page.innerText('#dialog-content')).includes(target.origin));
+  await page.click('#confirm');
+  await page.waitForSelector('#metrics .review.good');
+  assert.equal(target.requests.length, 1);
+  assert.ok(target.preflights() >= 1);
+  const sent = target.requests[0];
+  assert.equal(sent.method, 'POST');
+  assert.equal(sent.path, '/cbt/api/orders/17?lang=ko');
+  assert.equal(sent.headers.origin, site);
+  assert.equal(sent.headers['x-case'], 'qa-17');
+  assert.ok(sent.headers.authorization === 'Bearer ' + privateValue);
+  assert.deepEqual(JSON.parse(sent.body), {name:'머그컵', quantity:17});
+  assert.ok(!sent.headers.cookie && !sent.headers.referer);
+  assert.match(await page.innerText('#metrics'), /2\/2 통과/);
+  await screenshot('verified');
+  await page.click('[data-result=headers]');
+  assert.match(await page.innerText('#output'), /x-result/i);
+  assert.doesNotMatch(await page.innerText('#output'), /x-private/i);
+  await page.locator('#checks [aria-label="기대값"]').last().fill('98');
+  await page.waitForSelector('#metrics .review.bad');
+  await page.locator('#checks [aria-label="기대값"]').last().fill('{{id}}');
+  await page.waitForSelector('#metrics .review.good');
+  assert.equal(target.requests.length, 1);
+  await page.click('#save');
+  await page.fill('[aria-label="컬렉션 이름"]', '사내 QA');
+  await submit(page);
+  await page.waitForSelector('#requests .item');
+  const storage = await page.evaluate(() => JSON.stringify(localStorage));
+  assert.ok(![vaultPass, privateValue, target.origin, '주문 추가'].some(v => storage.includes(v)));
+  await page.reload();
+  assert.equal(await page.locator('#requests .item').count(), 0);
+  await page.click('#vault');
+  await page.fill('[aria-label="보관함 비밀번호"]', vaultPass);
+  await submit(page);
+  await page.click('#requests .item button:first-child');
+  assert.equal(await page.inputValue('#url'), template);
+  await page.click('#bindings');
+  assert.equal(await (await varValue(page, 'id')).inputValue(), '17');
+  await (await varValue(page, 'id')).fill('23');
+  await submit(page);
+  await page.click('#send');
+  await waitDialog(page, '처음 연결하는 서버');
+  await page.click('#confirm');
+  await page.waitForSelector('#metrics .review.good');
+  assert.equal(target.requests[1].path, '/cbt/api/orders/23?lang=ko');
+
+  await page.click('#share');
+  await waitDialog(page, 'API 설정 공유');
+  const preview = page.locator('[aria-label="공유할 설정 미리보기"]');
+  const defaults = JSON.parse(await preview.inputValue());
+  assert.ok(defaults.variables.every(v => !v.value));
+  assert.equal(defaults.requests[0].checks.length, 2);
+  await page.check('[aria-label="일반 변수 값 포함"]');
+  const link = await page.inputValue('[aria-label="공유 링크"]');
+  assert.ok(link.startsWith(url + '#rossi-api='));
+  const shared = await preview.inputValue();
+  assert.ok(!shared.includes(privateValue) && !shared.includes(vaultPass) && !shared.includes('접수'));
+  assert.equal(JSON.parse(shared).variables.find(v => v.key === 'token').value, '');
+  assert.equal(JSON.parse(shared).variables.find(v => v.key === 'id').value, '23');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByText('JSON 파일 저장', {exact:true}).click()]);
+  assert.equal(download.suggestedFilename(), 'rossi-api.json');
+  const buffer = fs.readFileSync(await download.path());
+  assert.ok(buffer.toString('utf8') === shared);
+  await screenshot('share');
+  await page.click('#close');
+
+  const recipient = await browser.newContext({viewport:{width:360,height:730}, locale:'ko-KR'});
+  const other = await recipient.newPage();
+  await login(other, link);
+  await waitDialog(other, '공유받은 API 열기');
+  assert.equal(other.url(), url);
+  assert.ok(await other.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(target.requests.length, 2);
+  await submit(other);
+  await other.waitForFunction(() => document.querySelector('#url').value.includes('{{baseUrl}}'));
+  assert.equal(await other.inputValue('#url'), template);
+  await other.click('#send');
+  await other.waitForSelector('#empty.problem');
+  assert.match(await other.innerText('#empty-detail'), /token/);
+  assert.equal(target.requests.length, 2);
+  await other.click('#bindings');
+  assert.equal(await (await varValue(other, 'id')).inputValue(), '23');
+  await (await varValue(other, 'id')).fill('42');
+  await (await varValue(other, 'token')).fill('recipient-test');
+  await submit(other);
+  await other.click('#send');
+  await waitDialog(other, '처음 연결하는 서버');
+  assert.equal(target.requests.length, 2);
+  await other.click('#confirm');
+  await other.waitForSelector('#metrics .review.good');
+  assert.equal(target.requests[2].path, '/cbt/api/orders/42?lang=ko');
+  assert.ok(target.requests[2].headers.authorization === 'Bearer recipient-test');
+  assert.ok(await other.evaluate(() => localStorage.length === 0));
+  await recipient.close();
+
+  await page.click('#import');
+  await page.setInputFiles('input[type=file]', {name:'team.json', mimeType:'application/json', buffer});
+  await page.waitForFunction(() => document.querySelector('#dialog-content textarea').value.includes('rossi-api/v1'));
+  await page.click('#confirm');
+  await waitDialog(page, '공유받은 API 열기');
+  await submit(page);
+  await page.waitForFunction(() => document.querySelectorAll('#requests .item').length === 2);
+  assert.equal(await page.inputValue('#url'), template);
+  await page.click('#bindings');
+  assert.ok(!(await (await varValue(page, 'token')).inputValue()));
+  await (await varValue(page, 'id')).fill('78');
+  await (await varValue(page, 'token')).fill('second-env-only');
+  await submit(page);
+  await page.click('#save');
+  await page.fill('[aria-label="저장할 요청 이름"]', '가져온 요청');
+  assert.equal(await page.isChecked('[aria-label="임시 환경 함께 저장"]'), false);
+  await page.check('[aria-label="임시 환경 함께 저장"]');
+  await submit(page);
+  await page.click('#share');
+  await page.check('[aria-label="일반 변수 값 포함"]');
+  await page.selectOption('#share-scope', 'group');
+  assert.ok(!await page.isChecked('[aria-label="일반 변수 값 포함"]'));
+  const group = JSON.parse(await preview.inputValue());
+  assert.equal(group.requests.length, 2);
+  assert.ok(group.variables.every(v => !v.value));
+  assert.ok(!JSON.stringify(group).includes('second-env-only'));
+  await page.click('#close');
+  await page.locator('#tabs .tab:not(.current) > button:first-child').filter({hasText:'주문 추가'}).click();
+  await page.click('#bindings');
+  assert.ok((await (await varValue(page, 'token')).inputValue()) === privateValue);
+  await page.click('#back');
+  assert.equal(target.requests.length, 3);
+  await page.reload();
+  await page.click('#vault');
+  await page.fill('[aria-label="보관함 비밀번호"]', vaultPass);
+  await submit(page);
+  await page.locator('#requests .item > button:first-child').filter({hasText:'가져온 요청'}).click();
+  await page.click('#bindings');
+  assert.equal(await (await varValue(page, 'id')).inputValue(), '78');
+  assert.ok((await (await varValue(page, 'token')).inputValue()) === 'second-env-only');
+  await page.click('#back');
+
+  await page.click('#new');
+  await page.click('#quick-import');
+  await page.fill('#dialog-content textarea', "curl '" + target.origin + "/missing' -H 'X-Case: valid'");
+  await submit(page);
+  await page.waitForFunction(() => document.querySelector('#url').value.endsWith('/missing'));
+  assert.equal(await page.inputValue('#env'), '');
+  await page.click('#send');
+  await waitDialog(page, '처음 연결하는 서버');
+  assert.equal(target.requests.length, 3);
+  await page.click('#confirm');
+  await page.waitForSelector('#metrics b');
+  assert.match(await page.innerText('#metrics'), /404/);
+  await page.click('[data-pane=checks]');
+  await page.click('#checks .add-line button');
+  await page.fill('#checks [aria-label="기대값"]', '404');
+  await page.waitForSelector('#metrics .review.good');
+  assert.equal(target.requests.length, 4);
+  for (const [route, expected] of [['/denied', /CORS/], ['/large', /2MB/], ['/redirect', /리디렉션/], ['/slow', /취소/]]) {
+    await page.fill('#url', target.origin + route);
+    await page.click('#send');
+    if (route === '/slow') await page.click('#abort');
+    await page.waitForSelector('#empty.problem');
+    assert.match(await page.innerText('#empty-detail'), expected);
+  }
+  assert.ok(!target.requests.some(r => r.path === '/unexpected'));
+  const peer = await ctx.newPage();
+  await peer.goto(url);
+  await peer.waitForSelector('#send');
+  await page.click('header form button');
+  await page.waitForSelector('#cbt-login');
+  await peer.waitForSelector('#cbt-login');
+  assert.equal(await page.locator('#send').count(), 0);
+  assert.deepEqual(errors, []);
+}
+
+for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
+  test(engine + ' API CBT browser requests, vault, link, JSON and logout', {timeout:100000}, t => testApiEditor(t, engine));
 
   test(engine + ' CBT password, URL, OS installers, demo, export and logout', {timeout:110000}, async t => {
     const url = await serve(t);

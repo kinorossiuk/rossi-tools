@@ -6,7 +6,7 @@ if (!isset($csrf, $salt, $nonce, $blocked)) {
 }
 $api = $api ?? false;
 $route = $api ? '/cbt/api/' : '/cbt/automation/';
-$buttonText = $api ? '실행판 받으러 가기' : '편집기 열기';
+$buttonText = $api ? 'API 검증 열기' : '편집기 열기';
 ?>
 <!doctype html>
 <html lang="ko">
@@ -45,7 +45,7 @@ $buttonText = $api ? '실행판 받으러 가기' : '편집기 열기';
   <header><div>ROSSI<span>•</span>TOOLS</div><small>CBT</small></header>
   <h1><?= $api ? 'API 검증 도구' : '자동화 작성 도구' ?></h1>
   <?php if (!$blocked): ?>
-  <p><?= $api ? 'API DEV에서 사용하던 비밀번호를 입력하세요. 로그인하면 사내망과 로컬 개발 서버를 테스트할 실행판을 받을 수 있습니다.'
+  <p><?= $api ? 'API 비밀번호로 로그인하면 이 브라우저에서 요청을 작성하고 응답을 검증할 수 있습니다.'
       : '비공개 테스트에 참여하려면 자동화 DEV에서 사용하던 비밀번호를 입력하세요.' ?></p>
   <form id="cbt-login" method="post" action="<?= $route ?>" data-salt="<?= $salt ?>">
     <input type="hidden" name="action" value="login">
@@ -59,7 +59,7 @@ $buttonText = $api ? '실행판 받으러 가기' : '편집기 열기';
   <?php endif; ?>
   <p id="error" role="alert"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></p>
   <footer>로그인 후 <?= intdiv(ROSSI_CBT_SECONDS, 3600) ?>시간 동안 이 브라우저에서 로그인이 유지됩니다.<br><?= $api
-      ? 'API 호출은 실행판을 설치한 기기에서 처리합니다. 공용 기기에서는 CBT 종료를 눌러 주세요.'
+      ? 'API 요청은 이 브라우저에서 직접 보냅니다. 공용 기기에서는 사용 후 로그아웃하세요.'
       : '창을 닫기 전에 JSON을 저장하고, 공용 기기에서는 CBT 종료를 눌러 주세요.' ?></footer>
 </main>
 <?php if (!$blocked): ?>
@@ -114,6 +114,12 @@ $buttonText = $api ? '실행판 받으러 가기' : '편집기 열기';
       field.name = 'cbt_key';
       field.value = Array.from(new Uint8Array(mac), b => b.toString(16).padStart(2, '0')).join('');
       form.append(field);
+      <?php if ($api): ?>
+      // Keep the reviewed link fragment in the browser across the login redirect.
+      if (/^#rossi-api=[A-Za-z0-9_-]{1,12000}$/.test(location.hash)) {
+        form.setAttribute('action', location.pathname + location.hash);
+      }
+      <?php endif; ?>
       form.submit();
       field.remove();
     } catch {
