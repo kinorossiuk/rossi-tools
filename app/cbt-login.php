@@ -7,7 +7,7 @@ if (!isset($csrf, $salt, $nonce, $blocked)) {
 $api = $api ?? false;
 $credentialRoute = $api ? '/cbt/api/' : '/cbt/automation/';
 $route = $route ?? $credentialRoute;
-$production = in_array($route, ROSSI_LOCKED_TOOLS, true);
+$production = $production ?? false;
 $ai = str_starts_with($route, '/cbt/ai-');
 $title = $page['title'] ?? ($api ? 'API 검증 도구' : '자동화 작성 도구');
 $channel = $page['channel'] ?? ($api ? 'rossi-api-cbt' : 'rossi-cbt');

@@ -538,7 +538,8 @@ class DeployTests(unittest.TestCase):
                 deploy.package(self.web_archive({name: data}), "expected")
 
     def test_public_tools_and_solapi_allowed(self):
-        entries = {path: Path(path).read_bytes() for path in ("app/tools.php", "app/sms.php", "static/split.js")}
+        entries = {path: Path(path).read_bytes() for path in (
+            "app/tools.php", "app/sms.php", "static/split.js", "app/cbt.php", "app/cbt-login.php", "static/tool-menu.js")}
         files = deploy.package(self.web_archive(entries), "expected")
         for name, data in entries.items():
             self.assertEqual(files[name], data)

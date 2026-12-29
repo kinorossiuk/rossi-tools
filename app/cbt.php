@@ -268,6 +268,7 @@ function rossi_cbt(): void
 function cbt_show_login(string $route, bool $api, string $nonce, string $salt, string $csrf, array $result): void
 {
     $page = ROSSI_CBT_PAGES[$route];
+    $production = in_array($route, ROSSI_LOCKED_TOOLS, true);
     $status = $result['status'];
     $blocked = in_array($status, ['blocked', 'permanently-blocked'], true);
     $error = '';
