@@ -4,7 +4,24 @@ declare(strict_types=1);
 const ROSSI_CBT_EDITOR = '0275587f8db5578e0292202c91340896ea7d982268c1a0678f8ff66e41474527';
 const ROSSI_CBT_PATH = '/cbt/automation/';
 const ROSSI_CBT_API_PAGE = '05cb42a8497d521b9c3a1800103f00ddaacf094d8a7546d310332729025c352e';
+const ROSSI_CBT_AI_TC = '1f95ff6b18d7a1ea95d70b80940fa217afc47411e5b603b79b373c6abd668148';
+const ROSSI_CBT_AI_API = '25a33fd6756a00dd1f3201525d0c90c296e304c5489a8c39e3f58dff31adb961';
+const ROSSI_CBT_AI_AUTOMATION = 'bee70a711c40f1dbc5d1c20958d00b85f6ab0e255d19ab566929ac08faa145b9';
 const ROSSI_CBT_SECONDS = 24 * 60 * 60;
+// Only an existing password and its attempt counter are shared. Sessions,
+// verified documents and browser logout channels are scoped to one URL.
+const ROSSI_CBT_PAGES = [
+    ROSSI_CBT_PATH => ['prefix' => 'cbt', 'digest' => ROSSI_CBT_EDITOR,
+        'cookie' => 'ROSSICBTSESSID', 'channel' => 'rossi-cbt', 'title' => '자동화 작성 도구'],
+    '/cbt/api/' => ['prefix' => 'cbt-api', 'digest' => ROSSI_CBT_API_PAGE,
+        'cookie' => 'ROSSIAPICBTSESSID', 'channel' => 'rossi-api-cbt', 'title' => 'API 검증 도구'],
+    '/cbt/ai-tc/' => ['prefix' => 'cbt-ai-tc', 'digest' => ROSSI_CBT_AI_TC,
+        'cookie' => 'ROSSIAITCCBTSESSID', 'channel' => 'rossi-ai-tc-cbt', 'title' => 'AI TC 작성'],
+    '/cbt/ai-api/' => ['prefix' => 'cbt-ai-api', 'digest' => ROSSI_CBT_AI_API,
+        'cookie' => 'ROSSIAIAPICBTSESSID', 'channel' => 'rossi-ai-api-cbt', 'title' => 'AI API 검증'],
+    '/cbt/ai-automation/' => ['prefix' => 'cbt-ai-automation', 'digest' => ROSSI_CBT_AI_AUTOMATION,
+        'cookie' => 'ROSSIAIAUTOMATIONCBTSESSID', 'channel' => 'rossi-ai-automation-cbt', 'title' => 'AI 자동화 작성'],
+];
 
 function cbt_stop(int $status): never
 {
@@ -107,14 +124,22 @@ function rossi_cbt(): void
         cbt_stop(403);
     }
     $path = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
-    $api = in_array($path, ['/cbt/api', '/cbt/api/'], true);
-    $route = $api ? '/cbt/api/' : ROSSI_CBT_PATH;
+    $route = str_ends_with($path, '/') ? $path : $path . '/';
+    $page = ROSSI_CBT_PAGES[$route] ?? null;
+    if ($page === null) {
+        cbt_stop(404);
+    }
     if ($path !== $route) {
         cbt_redirect($route);
     }
-    // Only these fixed names are used for private files, never a URL or form value.
-    $base = rossi_security_dir() . ($api ? '/cbt-api-' : '/cbt-');
+    $api = in_array($route, ['/cbt/api/', '/cbt/ai-api/'], true);
+    $dir = rossi_security_dir();
+    $base = $dir . ($api ? '/cbt-api-' : '/cbt-');
+    $workspace = $dir . '/' . $page['prefix'] . '-';
     if (isset($_SERVER['HTTP_X_ROSSI_CBT_ENROLL'])) {
+        if ($workspace !== $base) {
+            cbt_stop(404);
+        }
         cbt_enroll($base, $method);
     }
     $record = cbt_private_read($base . 'login', 192);
@@ -123,7 +148,7 @@ function rossi_cbt(): void
     }
     [, $salt, $hash] = $parts;
     $version = hash('sha256', $record);
-    $sessions = $base . 'sessions';
+    $sessions = $workspace . 'sessions';
     $attempts = $base . 'attempts';
     foreach ([$sessions, $attempts] as $folder) {
         if ((!is_dir($folder) && !@mkdir($folder, 0700) && !is_dir($folder))
@@ -140,10 +165,10 @@ function rossi_cbt(): void
         cbt_stop(503);
     }
     if ($result['status'] === 'permanently-blocked') {
-        cbt_show_login($api, $nonce, $salt, '', $result);
+        cbt_show_login($route, $api, $nonce, $salt, '', $result);
         return;
     }
-    session_name($api ? 'ROSSIAPICBTSESSID' : 'ROSSICBTSESSID');
+    session_name($page['cookie']);
     session_cache_limiter('');
     $action = $method === 'POST' ? ($_POST['action'] ?? '') : '';
     // Login rotates the ID. Later visits must not renew the one-day cookie.
@@ -175,8 +200,8 @@ function rossi_cbt(): void
     if ($active) {
         $ttl = $_SESSION['expires'] - $now;
         session_write_close();
-        $digest = $api ? ROSSI_CBT_API_PAGE : ROSSI_CBT_EDITOR;
-        $html = cbt_private_read($base . $digest . '.html', 512 * 1024);
+        $digest = $page['digest'];
+        $html = cbt_private_read($workspace . $digest . '.html', 512 * 1024);
         if (!hash_equals($digest, hash('sha256', $html))) {
             cbt_stop(503);
         }
@@ -184,7 +209,7 @@ function rossi_cbt(): void
             // The verified private page sends requests from the browser directly.
             header($policy . "'self' https: http:");
             header('X-Rossi-Workspace: api');
-        } else {
+        } elseif ($route !== '/cbt/ai-tc/') {
             // Only the signed-in editor may reach its user-started local reader.
             header($policy . "http://127.0.0.1:8914/rossi-screen/v1");
         }
@@ -210,11 +235,12 @@ function rossi_cbt(): void
         cbt_redirect($route);
     }
     session_write_close();
-    cbt_show_login($api, $nonce, $salt, $csrf, $result);
+    cbt_show_login($route, $api, $nonce, $salt, $csrf, $result);
 }
 
-function cbt_show_login(bool $api, string $nonce, string $salt, string $csrf, array $result): void
+function cbt_show_login(string $route, bool $api, string $nonce, string $salt, string $csrf, array $result): void
 {
+    $page = ROSSI_CBT_PAGES[$route];
     $status = $result['status'];
     $blocked = in_array($status, ['blocked', 'permanently-blocked'], true);
     $error = '';

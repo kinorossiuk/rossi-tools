@@ -5,8 +5,12 @@ if (!isset($csrf, $salt, $nonce, $blocked)) {
     exit;
 }
 $api = $api ?? false;
-$route = $api ? '/cbt/api/' : '/cbt/automation/';
-$buttonText = $api ? 'API 검증 열기' : '편집기 열기';
+$credentialRoute = $api ? '/cbt/api/' : '/cbt/automation/';
+$route = $route ?? $credentialRoute;
+$ai = $route !== $credentialRoute;
+$title = $page['title'] ?? ($api ? 'API 검증 도구' : '자동화 작성 도구');
+$channel = $page['channel'] ?? ($api ? 'rossi-api-cbt' : 'rossi-cbt');
+$buttonText = $ai ? $title . ' 열기' : ($api ? 'API 검증 열기' : '편집기 열기');
 ?>
 <!doctype html>
 <html lang="ko">
@@ -15,7 +19,7 @@ $buttonText = $api ? 'API 검증 열기' : '편집기 열기';
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <link rel="icon" href="data:,">
-  <title><?= $api ? 'API 검증' : '자동화' ?> CBT · ROSSI TOOLS</title>
+  <title><?= $ai ? $title : ($api ? 'API 검증' : '자동화') ?> CBT · ROSSI TOOLS</title>
   <style nonce="<?= $nonce ?>">
     :root { color-scheme:dark; font:16px/1.55 system-ui,sans-serif; background:#111310; color:#f5f3eb }
     * { box-sizing:border-box }
@@ -43,10 +47,14 @@ $buttonText = $api ? 'API 검증 열기' : '편집기 열기';
 <body>
 <main>
   <header><div>ROSSI<span>•</span>TOOLS</div><small>CBT</small></header>
-  <h1><?= $api ? 'API 검증 도구' : '자동화 작성 도구' ?></h1>
+  <h1><?= $title ?></h1>
   <?php if (!$blocked): ?>
+  <?php if ($ai): ?>
+  <p>기존 <?= $api ? 'API' : '자동화' ?> CBT 비밀번호로 로그인하세요. AI 초안은 프롬프트 복사와 JSON 가져오기로 검토할 수 있습니다.</p>
+  <?php else: ?>
   <p><?= $api ? 'API 비밀번호로 로그인하면 이 브라우저에서 요청을 작성하고 응답을 검증할 수 있습니다.'
       : '비공개 테스트에 참여하려면 자동화 DEV에서 사용하던 비밀번호를 입력하세요.' ?></p>
+  <?php endif; ?>
   <form id="cbt-login" method="post" action="<?= $route ?>" data-salt="<?= $salt ?>">
     <input type="hidden" name="action" value="login">
     <input type="hidden" name="csrf" value="<?= $csrf ?>">
@@ -69,7 +77,7 @@ $buttonText = $api ? 'API 검증 열기' : '편집기 열기';
   'use strict';
   // Notify peer tabs only after the server has confirmed there is no active session.
   if (typeof BroadcastChannel === 'function') {
-    const channel = new BroadcastChannel('<?= $api ? 'rossi-api-cbt' : 'rossi-cbt' ?>');
+    const channel = new BroadcastChannel('<?= $channel ?>');
     channel.postMessage('logout');
     channel.close();
   }
@@ -108,7 +116,7 @@ $buttonText = $api ? 'API 검증 열기' : '편집기 열기';
       // Match the DEV KDF exactly. Only a site-specific credential crosses the network.
       derived = await scrypt.scrypt(bytes, salt, 32768, 8, 3, 32);
       const key = await crypto.subtle.importKey('raw', derived, { name:'HMAC', hash:'SHA-256' }, false, ['sign']);
-      const mac = await crypto.subtle.sign('HMAC', key, encode('rossiuk.xyz<?= $route ?>v1'));
+      const mac = await crypto.subtle.sign('HMAC', key, encode('rossiuk.xyz<?= $credentialRoute ?>v1'));
       const field = document.createElement('input');
       field.type = 'hidden';
       field.name = 'cbt_key';

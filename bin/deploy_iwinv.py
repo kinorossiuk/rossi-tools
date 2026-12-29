@@ -23,10 +23,11 @@ SITE = "rossiuk.xyz"
 
 # The DEV servers and actual editor stay outside the public archive. Only
 # the dedicated authentication controller can link to the private CBT route.
-DEV_TOOL_FILE = re.compile(r"(?:^|/)(?:api|automation)(?:[._/-]|$)", re.I)
+AI_PAGES = ("ai-tc", "ai-api", "ai-automation")
+DEV_TOOL_FILE = re.compile(r"(?:^|/)(?:api|automation|ai-(?:tc|api|automation))(?:[._/-]|$)", re.I)
 DEV_TOOL_ROUTE = re.compile(
-    rb"(?:\b(?:dev-)?tools/|[?#&]tool=|\btool:)(?:api|automation)(?![a-z0-9])", re.I)
-DEV_TOOL_KEY = re.compile(rb"""['"](?:api|automation)(?:[-_][\w-]+)?['"]\s*=>""", re.I)
+    rb"(?:\b(?:dev-)?tools/|[?#&]tool=|\btool:)(?:api|automation|ai-(?:tc|api|automation))(?![a-z0-9])", re.I)
+DEV_TOOL_KEY = re.compile(rb"""['"](?:api|automation|ai-(?:tc|api|automation))(?:[-_][\w-]+)?['"]\s*=>""", re.I)
 
 
 class StopDeployment(Exception):
@@ -60,10 +61,12 @@ def package(path, commit):
                 check(not any(marker in data for marker in (
                     b"RossiScenario", b'data-mode="offline"', b"const ApiModel =", b"const ApiLibrary =",
                     b'id="respondent"', b'Rossi-API.zip \xc2\xb7 ', b"@@SHA256@@", b'data-mode="browser"',
-                    b"const ApiBrowser =", b"const ApiPortable =", b"const ApiShare =")),
+                    b"const ApiBrowser =", b"const ApiPortable =", b"const ApiShare =",
+                    b'data-mode="ai-tc"', b'ai-draft', b'ai-needs', b'ai-prompt')),
                       "공개 패키지에 CBT 편집기 포함")
                 if name not in {".htaccess", "index.php", "app/cbt.php", "app/cbt-login.php"}:
-                    check(not re.search(rb"cbt/(?:automation|api)\b", data, re.I), "운영 제외 도구 바로가기 발견")
+                    check(not re.search(rb"cbt/(?:automation|api|ai-(?:tc|api|automation))\b", data, re.I),
+                          "운영 제외 도구 바로가기 발견")
             if name == "app/tools.php":
                 check(not DEV_TOOL_KEY.search(data), "운영 제외 도구 등록 발견")
             files[name] = data
@@ -214,6 +217,21 @@ class CbtRelease:
         self.previous = self.replacement = None
         self.added = []
 
+    def add_ai_page(self, release, name, data):
+        """Stage and roll back a private page with its existing credential profile."""
+        check(name in AI_PAGES and (self.prefix == "cbt-api") == (name == "ai-api"),
+              "AI CBT 인증 연결 확인 필요")
+        digest = hashlib.sha256(data).hexdigest()
+        kind = name.upper().replace("-", "_")
+        mode = {"ai-tc": b"ai-tc", "ai-automation": b"offline", "ai-api": b"browser"}[name]
+        check(f"const ROSSI_CBT_{kind} = '{digest}';".encode() in release.get("app/cbt.php", b"")
+              and data.count(f'action="/cbt/{name}/"'.encode()) == 1
+              and b'data-mode="' + mode + b'"' in data and b'id="ai-' in data
+              and all(marker in data for marker in (b'@@NONCE@@', b'@@CSRF@@', b'@@TTL@@'))
+              and b'assets/' not in data and 0 < len(data) <= 512 * 1024,
+              "AI CBT 화면 버전 확인 필요")
+        self.files.append((PRIVATE / f"cbt-{name}-{digest}.html", data, f"cbt-{name}"))
+
     @staticmethod
     def record(sftp, path):
         data = read_file(sftp, path, 192, 0o600)
@@ -296,19 +314,23 @@ def check_cbt_login(conn, route="/cbt/automation/"):
     check(b'id="cbt-login"' in body and b'type="password"' in body and b'id="composer"' not in body
           and b'name="action" value="download"' not in body and b'data-mode="browser"' not in body
           and headers.get("X-Rossi-Workspace") is None
-          and (route != "/cbt/api/" or b'action="/cbt/api/"' in body)
+          and b'id="ai-' not in body and b'data-mode="ai-tc"' not in body
+          and (route == "/cbt/automation/" or f'action="{route}"'.encode() in body)
           and headers.get_all("X-Frame-Options") == ["DENY"] and "frame-ancestors 'none'" in policy
           and "connect-src 'none'" in policy and "no-store" in headers.get("Cache-Control", ""),
           "CBT 전용 로그인 보호 확인 실패")
 
 
-def verify_https(changes, *, cbt, api=False, after=True):
+def verify_https(changes, *, cbt, api=False, ai=False, after=True):
     with closing(http.client.HTTPSConnection(SITE, timeout=20)) as conn:
         verify_site(conn, changes, after)
         if cbt:
             check_cbt_login(conn)
         if api:
             check_cbt_login(conn, "/cbt/api/")
+        if ai:
+            for name in AI_PAGES:
+                check_cbt_login(conn, f"/cbt/{name}/")
 
 
 def publish(sftp, old, new, stage, versions, cbt=None, api=None):
@@ -367,7 +389,8 @@ def publish(sftp, old, new, stage, versions, cbt=None, api=None):
             phase = "CBT 등록 및 보호 파일 대조"
             profile.activate(sftp, stage)
         phase = "HTTPS 검증"
-        verify_https(verify_changes, cbt=cbt is not None, api=api is not None)
+        verify_https(verify_changes, cbt=cbt is not None, api=api is not None,
+                     ai=b"const ROSSI_CBT_AI_TC" in new.get("app/cbt.php", b""))
     except Exception as error:
         failed = rollback(sftp, stage, attempted, old, new)
         for profile in reversed(profiles):
@@ -394,6 +417,9 @@ def run():
     release = package(os.environ["RELEASE_ZIP"], versions[1])
     cbt = CbtRelease(release, Path("tmp/cbt-editor.html").read_bytes(), os.environ.get("CBT_ENROLLMENT", ""))
     api = CbtRelease(release, Path("tmp/cbt-api.html").read_bytes(), os.environ.get("CBT_API_ENROLLMENT", ""), api=True)
+    for name in AI_PAGES:
+        profile = api if name == "ai-api" else cbt
+        profile.add_ai_page(release, name, Path(f"tmp/cbt-{name}.html").read_bytes())
     run_id = os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
     check(re.fullmatch(r"[0-9]+-[0-9]+", run_id), "실행 번호 불일치")
     stage = PRIVATE / ("backup-" + run_id)
@@ -402,7 +428,9 @@ def run():
         addresses = socket.getaddrinfo(host, 22, socket.AF_INET, socket.SOCK_STREAM)
         check({a[4][0] for a in addresses} == {IP}, f"서버 IP 불일치 {host}")
     verify_https({}, cbt="app/cbt.php" in previous and not cbt.enrollment,
-                 api=b"const ROSSI_CBT_API_PAGE" in previous.get("app/cbt.php", b"") and not api.enrollment, after=False)
+                 api=b"const ROSSI_CBT_API_PAGE" in previous.get("app/cbt.php", b"") and not api.enrollment,
+                 ai=b"const ROSSI_CBT_AI_TC" in previous.get("app/cbt.php", b"") and not (api.enrollment or cbt.enrollment),
+                 after=False)
     print("DNS 및 기존 운영 경로 HTTPS 확인 완료")
     with socket.create_connection((IP, 22), timeout=10) as sock, paramiko.Transport(sock) as ssh:
         ssh.get_security_options().key_types = ("ssh-ed25519",)

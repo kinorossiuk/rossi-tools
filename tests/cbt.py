@@ -300,6 +300,86 @@ class CbtTests(unittest.TestCase):
         access.check_api_editor(page, headers)
         return active, access.csrf(page)
 
+    def test_ai_pages_require_independent_sessions_and_their_pinned_document(self):
+        self.setup_api()
+        self.setup_access()
+        auto, _ = self.login()
+        api, _ = self.api_login()
+        self.assertEqual(self.fetch(route="/cbt/ai-other/")[0], 404)
+        self.assertEqual(self.fetch(route="/cbt/ai-tc//")[0], 404)
+        for name, parent, credential, cookie, marker, connect in [
+                ("ai-tc", ROUTE, self.key, auto, b'id="ai-needs"', "'none'"),
+                ("ai-api", access.API_ROUTE, self.api_key, api, b'id="send"', "'self' https: http:"),
+                ("ai-automation", ROUTE, self.key, auto, b'id="composer"', "http://127.0.0.1:8914/rossi-screen/v1")]:
+            route = f"/cbt/{name}/"
+            gate = self.fetch(route=route[:-1])
+            self.assertEqual((gate[0], gate[1]["Location"]), (303, route))
+            self.assertEqual(self.fetch("HEAD", headers=self.enroll_headers, route=route)[0], 404)
+            status, headers, page = self.fetch(headers=cookie, route=route)
+            self.assertEqual(status, 200)
+            self.assertIn(f'action="{route}"'.encode(), page)
+            self.assertIn(f'rossiuk.xyz{parent}v1'.encode(), page)
+            self.assertIn(f"rossi-{name}-cbt".encode(), page)
+            self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])
+            self.assertNotIn(marker, page)
+            # Renaming a sibling session cookie cannot authorize this route.
+            before = self.cookies(headers)
+            sibling = before["Cookie"].split("=")[0] + "=" + cookie["Cookie"].split("=")[1]
+            self.assertIn(b'id="cbt-login"', self.fetch(headers={"Cookie": sibling}, route=route)[2])
+            form = {"action": "login", "csrf": access.csrf(page), "cbt_key": credential}
+            status, headers, _ = self.fetch("POST", form, before, route)
+            self.assertEqual((status, headers["Location"]), (303, route))
+            self.assertIn("path=" + route, headers["Set-Cookie"])
+            self.assertIn("max-age=86400", headers["Set-Cookie"].lower())
+            active = self.cookies(headers)
+            self.assertNotEqual(before, active)
+            self.assertEqual(self.fetch(headers=active, route=route)[0], 503)
+            data = Path(f"tmp/cbt-{name}.html").read_bytes()
+            path = self.root / f"cbt-{name}-{hashlib.sha256(data).hexdigest()}.html"
+            self.private(path, data)
+            status, headers, page = self.fetch(headers=active, route=route)
+            self.assertEqual(status, 200)
+            self.assertIn(marker, page)
+            self.assertIn(f'action="{route}"'.encode(), page)
+            self.assertNotIn(b"@@", page)
+            self.assertEqual(headers["Content-Security-Policy"].split("connect-src ")[1], connect)
+            self.assertEqual(headers.get("X-Rossi-Workspace"), "api" if name == "ai-api" else None)
+            with patch.object(access, "ROUTE", route):
+                self.assertEqual(access.credential_route(), parent)
+                self.assertTrue(active["Cookie"].startswith(access.AI_COOKIES[route] + "="))
+                if name == "ai-api":
+                    access.check_api_editor(page, headers)
+                else:
+                    access.check_automation_editor(page, headers)
+            self.assertEqual(self.fetch("POST", {"action": "logout"}, active, route)[0], 403)
+            self.private(path, data[:-1])
+            self.assertEqual(self.fetch("HEAD", headers=active, route=route)[0], 503)
+            self.assertEqual(self.fetch("POST", {"action": "logout", "csrf": access.csrf(page)}, active, route)[0], 303)
+            self.assertIn(b'id="cbt-login"', self.fetch(headers=active, route=route)[2])
+            self.assertNotIn(b'id="cbt-login"', self.fetch(headers=cookie, route=parent)[2])
+
+    def test_ai_pages_share_attempts_and_ip_bans_with_their_password_only(self):
+        self.setup_api()
+        self.setup_access()
+        for routes, directory, other in [
+                ([ROUTE, "/cbt/ai-tc/", "/cbt/ai-automation/"], "cbt-attempts", "/cbt/ai-api/"),
+                ([access.API_ROUTE, "/cbt/ai-api/"], "cbt-api-attempts", "/")]:
+            for i in range(4):
+                route = routes[i % len(routes)]
+                _, headers, page = self.fetch(route=route)
+                if i == 3:
+                    path = self.attempts(directory)
+                    state = json.loads(path.read_text())
+                    self.assertEqual(len(state["failures"]), 3)
+                    state["failures"] = [int(time.time())] * 3
+                    self.private(path, json.dumps(state).encode())
+                form = {"action": "login", "csrf": access.csrf(page), "cbt_key": "0" * 64}
+                status = self.fetch("POST", form, self.cookies(headers), route)[0]
+                self.assertEqual(status, 401 if i < 3 else 403)
+            for route in routes:
+                self.assertEqual(self.fetch(route=route)[0], 403)
+            self.assertEqual(self.fetch(route=other)[0], 200)
+
     def test_api_authentication_browser_only_and_logout(self):
         self.assertEqual(self.api()[0], 503)
         self.setup_api()

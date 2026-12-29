@@ -113,7 +113,7 @@ photos as well and check Kanana face detection and grouping on the real device.
 
 # Private CBT checks
 
-Use a checkout containing the pinned automation and API feature commits, Node.js, Bash
+Use a checkout containing the pinned automation, API and three AI feature commits, Node.js, Bash
 and PHP. The builder adds the URL and OS controls from `bin/cbt/` to the private
 editor. It leaves the feature checkout and offline build untouched. These checks
 use generated passwords and a disposable PHP server. They do not read DEV
@@ -122,13 +122,17 @@ credentials or connect to production.
 ```bash
 python3 -IB bin/build-cbt.py
 python3 -IB bin/build-cbt-api.py
+python3 -IB bin/build-cbt-ai.py
 python3 -IB tests/cbt.py -b
 python3 -IB tests/deploy_iwinv.py -b
 NODE_PATH=/tmp/rossi-browser-deps/node_modules CHROME_BIN=/usr/bin/google-chrome node --test tests/cbt.cjs
 ```
 
 Set `PHP_BIN` for a custom PHP CLI. With all three Playwright browsers installed,
-set `ENGINES=chromium,firefox,webkit`. The API checks compare the authenticated
+set `ENGINES=chromium,firefox,webkit`. The AI page checks cover separate sessions,
+shared password failure limits, private file integrity, prompt privacy and
+JSON import. The TC check also edits and exports a case. No model key or
+external service is used. The API checks compare the authenticated
 editor against the private HTML, reject obsolete downloads, and verify the
 session-only HEAD check. A separate local server receives browser requests and
 exercises CORS, preflight, errors and cancellation. Tests cover encrypted storage,

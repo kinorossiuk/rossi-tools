@@ -159,6 +159,26 @@ git ls-remote origin refs/heads/main "refs/tags/$release" "refs/tags/$release^{}
 - 같은 태그의 `verify`와 **`publish`가 모두 성공**했는지 확인합니다. [운영 홈](https://rossiuk.xyz/), `/tools/split/`, `/tools/json/?panel=1`의 비로그인 응답과 변경된 정적 파일을 확인하고, 변경한 기능의 실제 경로도 별도로 점검합니다.
 - 교체나 검증에 실패하면 같은 연결에서 기존 파일을 복원하고 추가한 파일을 회수합니다. 연결이 끊기거나 다른 변경이 발견되면 재시도 전에 실행 로그와 백업의 `manifest.json`으로 복구 상태를 확인합니다.
 
+### AI 비공개 테스트
+
+| 주소 | 원본 브랜치 | 로그인 | 처음 확인할 기능 |
+| --- | --- | --- | --- |
+| `/cbt/ai-tc/` | `feature/ai-tc` | 자동화 CBT | 예시로 시작, TC 편집과 JSON 저장 |
+| `/cbt/ai-api/` | `feature/ai-api` | API CBT | AI 요청 초안, 예시 JSON 가져오기 |
+| `/cbt/ai-automation/` | `feature/ai-automation` | 자동화 CBT | AI 초안, 환경별 예시 JSON 검토 |
+
+주소별 세션은 로그인 시점부터 24시간입니다. 같은 비밀번호를 쓰는 주소끼리는 로그인 실패 횟수와 IP 차단을 공유합니다. 비밀번호 등록과 교체는 기존 자동화·API CBT에서만 진행합니다. AI API의 브라우저 보관함은 기존 API 보관함과 분리됩니다.
+
+현재 세 화면은 요구사항으로 프롬프트를 만들고 사용자가 붙여넣은 JSON을 검토합니다. 모델에 자동으로 요청을 보내지 않습니다. 복사하기 전에 민감한 정보를 제거하세요.
+
+[AI 빌더](../bin/build-cbt-ai.py)의 원본 커밋과 `app/cbt.php`의 예상 해시를 함께 관리합니다. 원본을 먼저 해당 브랜치에 푸시합니다. 세 HTML은 공개 ZIP에서 제외하고 배포 시 보호 폴더에 저장합니다. [로컬 검사](../tests/README.md#private-cbt-checks)를 마친 뒤 배포합니다. 배포 후 기존 인증 설정이 있는 계정에서 다음 명령으로 로그인, 화면 전체 일치, 연결 정책과 로그아웃을 확인할 수 있습니다.
+
+```sh
+python3 -IB bin/cbt-access.py --ai-tc --verify
+python3 -IB bin/cbt-access.py --ai-api --verify
+python3 -IB bin/cbt-access.py --ai-automation --verify
+```
+
 ### API 검증 웹 편집기 비공개 배포
 
 [API CBT](https://rossiuk.xyz/cbt/api/)에서 기존 API 비밀번호로 로그인하면 바로 웹 편집기가 열립니다. 로그인은 24시간 유지됩니다. 운영 대시보드와 자동화 CBT는 로그인, 실패 기록과 세션을 별도로 관리합니다. 설치 파일을 배포하지 않습니다.
@@ -169,7 +189,7 @@ git ls-remote origin refs/heads/main "refs/tags/$release" "refs/tags/$release^{}
 
 [비공개 편집기 빌더](../bin/build-cbt-api.py)는 `feature/api-tool`의 고정된 커밋에서 검토한 정적 파일만 읽습니다. 편집기 원본과 결과 HTML은 공개 패키지에 포함하지 않습니다. 배포 작업은 내용 해시로 파일명을 지정해 보호 폴더에 권한 `0600`으로 저장합니다. 업데이트 시 원본을 검토하고 빌더의 `SOURCE`와 `app/cbt.php`의 `ROSSI_CBT_API_PAGE`를 함께 갱신합니다. 자동화 CBT 원본과 인증 설정은 유지합니다.
 
-- 로컬 검사는 `python3 -IB bin/build-cbt.py`와 `python3 -IB bin/build-cbt-api.py`를 모두 실행한 뒤 [CBT 검사](../tests/README.md#private-cbt-checks) 절차를 따릅니다.
+- 로컬 검사는 세 빌더를 포함한 [CBT 검사](../tests/README.md#private-cbt-checks) 절차를 따릅니다.
 - API 비밀번호를 처음 등록하거나 교체할 때만 아래 등록 절차에서 `python3 -IB bin/cbt-access.py --api --enroll`과 `CBT-API-Enrollment`를 사용합니다. 등록 요청의 지문만 태그에 넣습니다.
 - 배포 후 `python3 -IB bin/cbt-access.py --api --verify`로 로그인, 인증 후 HTML 전체와 `tmp/cbt-api.html`의 일치 여부, 세션 확인 및 로그아웃을 검사합니다.
 

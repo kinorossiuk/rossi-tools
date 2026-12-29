@@ -255,7 +255,8 @@ class DeployTests(unittest.TestCase):
             token.unlink()
             deploy.put(self.sftp, deploy.PRIVATE / ("cbt-api-request-" + ticket), self.cbt_record("3"), 0o600)
 
-        def verify(_, *, cbt, api):
+        def verify(_, *, cbt, api, ai):
+            self.assertFalse(ai)
             self.assertTrue(cbt and api)
             self.assertEqual(self.sftp.path(deploy.PRIVATE / "cbt-api-login").read_bytes(), self.cbt_record("3"))
             self.assertEqual(self.sftp.path(deploy.PRIVATE / f"cbt-api-{sha}.html").read_bytes(), page)
@@ -349,6 +350,50 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.sftp.path(cbt.login).read_bytes(), self.cbt_record("2"))
         self.assertEqual(self.sftp.path(cbt.path).read_bytes(), cbt.editor)
 
+    def test_ai_pages_share_no_public_files_or_new_enrollment_and_roll_back_together(self):
+        cbt = self.cbt("")
+        editor = b'@@CSRF@@ data-mode="browser" id="send" id="share" action="/cbt/api/"'
+        sha = hashlib.sha256(editor).hexdigest()
+        self.new["app/cbt.php"] += f"const ROSSI_CBT_API_PAGE = '{sha}';".encode()
+        api = deploy.CbtRelease(self.new, editor, "", api=True)
+        for profile in (cbt, api):
+            deploy.put(self.sftp, profile.login, self.cbt_record("2"), 0o600)
+            deploy.put(self.sftp, profile.path, profile.editor, 0o600)
+        expected = {}
+        for name, profile, mode in [("ai-api", api, "browser"), ("ai-tc", cbt, "ai-tc"),
+                                    ("ai-automation", cbt, "offline")]:
+            page = (f'@@CSRF@@ @@TTL@@ @@NONCE@@ id="ai-draft" action="/cbt/{name}/" data-mode="{mode}"').encode()
+            sha = hashlib.sha256(page).hexdigest()
+            kind = name.upper().replace("-", "_")
+            self.new["app/cbt.php"] += f"const ROSSI_CBT_{kind} = '{sha}';".encode()
+            with self.assertRaises(deploy.StopDeployment):
+                profile.add_ai_page(self.new, name, page + b"changed")
+            with self.assertRaises(deploy.StopDeployment):
+                (api if profile is cbt else cbt).add_ai_page(self.new, name, page)
+            profile.add_ai_page(self.new, name, page)
+            expected[self.sftp.path(deploy.PRIVATE / f"cbt-{name}-{sha}.html")] = page
+
+        checked = []
+
+        def verify(conn, route="/cbt/automation/"):
+            checked.append(route)
+            for path, data in expected.items():
+                self.assertEqual(path.read_bytes(), data)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            if route == "/cbt/ai-automation/":
+                raise TimeoutError()
+
+        with patch.object(deploy, "check_cbt_login", side_effect=verify), \
+                self.assertRaisesRegex(deploy.StopDeployment, "HTTPS 검증, TimeoutError.*원본 복구"):
+            deploy.publish(self.sftp, self.old, self.new, self.stage, ["old", "new"], cbt, api)
+        self.assertCountEqual(checked, ["/cbt/automation/", "/cbt/api/", "/cbt/ai-tc/", "/cbt/ai-api/",
+                                        "/cbt/ai-automation/"])
+        self.assert_original()
+        self.assertFalse(any(path.exists() for path in expected))
+        for profile in (cbt, api):
+            self.assertEqual(self.sftp.path(profile.login).read_bytes(), self.cbt_record("2"))
+            self.assertEqual(self.sftp.path(profile.path).read_bytes(), profile.editor)
+
     def test_cbt_retries_only_transient_login_page_reads(self):
         conn = Mock()
         gate = page(b'<form id="cbt-login"><input type="password"></form>')
@@ -408,6 +453,13 @@ class DeployTests(unittest.TestCase):
             ("app/tools.php", b'"/cbt/automation/"'),
             ("static/split.js", b'"/cbt/api/"'),
             ("app/tools.php", b'"/cbt/api/"'),
+            ("app/tools.php", b"'ai-tc' => []"),
+            ("static/split.js", b'"/cbt/ai-automation/"'),
+            ("app/tools.php", b'"/cbt/ai-api/"'),
+            ("static/split.js", b'"tool:ai-tc"'),
+            ("static/ai-tc.js", b""),
+            ("tools/ai-automation.php", b""),
+            ("tools/split.php", b'"/tools/ai-api/?panel=1"'),
         ]:
             with self.subTest(name=name), self.assertRaisesRegex(deploy.StopDeployment, "운영 제외 도구"):
                 deploy.package(self.web_archive({name: data}), "expected")
@@ -419,6 +471,8 @@ class DeployTests(unittest.TestCase):
                            ("static/portable.js", b"const ApiPortable = {};"),
                            ("static/share.js", b"const ApiShare = {};"),
                            ("app/cbt.php", b'<body data-mode="browser">'),
+                           ("app/cbt.php", b'<body data-mode="ai-tc">'),
+                           ("static/draft.js", b"document.getElementById('ai-prompt')"),
                            ("app/download.php", b"<code>@@SHA256@@</code>"),
                            ("app/cbt.php", b'<html data-mode="offline">')]:
             with self.assertRaisesRegex(deploy.StopDeployment, "CBT"):

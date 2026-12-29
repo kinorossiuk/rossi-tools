@@ -15,7 +15,7 @@ const password = 'CBT 실험용 🔑 ' + randomBytes(16).toString('hex');
 const salt = randomBytes(16);
 const raw = scryptSync(password, salt, 32, { N:32768, r:8, p:3, maxmem:67108864 });
 const key = createHmac('sha256', raw).update('rossiuk.xyz/cbt/automation/v1').digest('hex');
-async function serve(t, api = false) {
+async function serve(t, api = false, ai = false) {
   const prefix = api ? 'cbt-api-' : 'cbt-';
   const route = api ? '/cbt/api/' : '/cbt/automation/';
   const credential = createHmac('sha256', raw).update('rossiuk.xyz' + route + 'v1').digest('hex');
@@ -31,6 +31,12 @@ async function serve(t, api = false) {
   for (const file of files) {
     const data = fs.readFileSync(path.join(root, 'tmp', file));
     fs.writeFileSync(path.join(dir, prefix + hash(data) + path.extname(file)), data, {mode:0o600});
+  }
+  if (ai) {
+    for (const name of api ? ['ai-api'] : ['ai-tc', 'ai-automation']) {
+      const data = fs.readFileSync(path.join(root, 'tmp', 'cbt-' + name + '.html'));
+      fs.writeFileSync(path.join(dir, 'cbt-' + name + '-' + hash(data) + '.html'), data, {mode:0o600});
+    }
   }
   fs.writeFileSync(path.join(dir, prefix + 'allow-' + ticket), ticket, {mode:0o600});
   const router = path.join(dir, 'router.php');
@@ -733,7 +739,107 @@ async function checkPicker(t, engine) {
   assert.deepEqual(errors,[]);
 }
 
+async function aiPages(t, engine) {
+  const automation = await serve(t, false, true);
+  const api = await serve(t, true, true);
+  const browser = await playwright[engine].launch(engine === 'chromium' && process.env.CHROME_BIN
+    ? {executablePath:process.env.CHROME_BIN} : {});
+  t.after(() => browser.close());
+  const ctx = await browser.newContext({locale:'ko-KR'});
+  const errors = [];
+  ctx.setDefaultTimeout(13000);
+  await ctx.route('**/*', route => {
+    const r = route.request(), url = new URL(r.url());
+    if (url.protocol === 'blob:') return route.continue();
+    if (![automation, api].some(base => new URL(base).origin === url.origin) ||
+        !/^\/(?:cbt\/ai-(?:api|tc|automation)\/|static\/scrypt-3\.0\.1\.js)$/.test(url.pathname) ||
+        url.search || (r.method() === 'POST' && [...new URLSearchParams(r.postData()).keys()]
+          .some(field => !['action', 'csrf', 'cbt_key'].includes(field)))) {
+      errors.push('unexpected network activity');
+      return route.abort();
+    }
+    return route.continue();
+  });
+  async function open(name) {
+    const page = await ctx.newPage();
+    const route = '/cbt/ai-' + name + '/';
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => {
+      if (m.type() === 'error' && /Security Policy|Refused to|integrity/i.test(m.text())) errors.push('CSP');
+    });
+    await page.goto(new URL(route, name === 'api' ? api : automation).href);
+    assert.equal(await page.locator('#ai-needs,#ai-draft').count(), 0);
+    assert.equal(await page.getAttribute('#cbt-login', 'action'), route);
+    await page.fill('#password', password);
+    await page.click('#cbt-login button');
+    await page.waitForSelector(name === 'tc' ? '#ai-needs' : '#ai-draft');
+    assert.match(await page.title(), /^AI /);
+    const cookies = await ctx.cookies(page.url());
+    assert.equal(cookies.filter(c => c.path === route && c.httpOnly && c.sameSite === 'Strict').length, 1);
+    for (const width of [320,390,740,960,1280]) {
+      await page.setViewportSize({width, height:width < 700 ? 800 : 720});
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ' ' + width);
+      if (process.env.CBT_SHOTS && engine === 'chromium' && [320,1280].includes(width)) {
+        await page.screenshot({path:path.join(process.env.CBT_SHOTS, 'ai-' + name + '-' + width + '.png')});
+      }
+    }
+    return page;
+  }
+  const tc = await open('tc');
+  await tc.click('#sample');
+  assert.equal(await tc.locator('article').count(), 2);
+  assert.match(await tc.inputValue('#ai-prompt'), /주문 번호/);
+  await tc.fill('article:first-child input', '수정한 제목');
+  const pending = tc.waitForEvent('download');
+  await tc.click('#save');
+  const data = JSON.parse(fs.readFileSync(await (await pending).path(), 'utf8'));
+  assert.equal(data[0].title, '수정한 제목');
+  await tc.click('#ai-result');
+  await tc.fill('#json', JSON.stringify([data[0], {title:'미완성'}]));
+  await tc.click('#load');
+  assert.match(await tc.innerText('#error'), /2번째/);
+  assert.equal(await tc.locator('article').count(), 2);
+  await tc.fill('#json', JSON.stringify([{...data[0], title:'<b>문자열</b>'}]));
+  await tc.click('#load');
+  assert.equal(await tc.inputValue('article:last-child input'), '<b>문자열</b>');
+  const auto = await open('automation');
+  await auto.fill('#start-url', 'private.test/hidden');
+  await auto.click('#ai-draft');
+  await auto.fill('#ai-needs', '주문 화면 확인');
+  assert.match(await auto.inputValue('#ai-prompt'), /playwright/);
+  assert.doesNotMatch(await auto.inputValue('#ai-prompt'), /private\.test/);
+  await auto.click('#ai-sample');
+  auto.on('dialog', d => d.accept());
+  await auto.click('#json-load');
+  assert.equal(await auto.locator('#steps li').count(), 3);
+  await auto.click('[data-tool=appium]');
+  await auto.click('#ai-draft');
+  assert.match(await auto.inputValue('#ai-prompt'), /appium/);
+  await auto.click('#ai-result');
+  assert.equal(await auto.inputValue('#json-text'), '');
+  await auto.click('#json-close');
+  const request = await open('api');
+  await request.fill('#url', 'https://private.test/hidden');
+  await request.click('#ai-draft');
+  await request.fill('#ai-needs', '주문 번호로 주문 조회');
+  assert.match(await request.inputValue('#ai-prompt'), /Postman/);
+  assert.doesNotMatch(await request.inputValue('#ai-prompt'), /private\.test/);
+  await request.check('#dialog-content input[type=checkbox]');
+  await request.click('#confirm');
+  await request.waitForFunction(() => document.getElementById('dialog-title').textContent === '요청 가져오기');
+  await request.click('#confirm');
+  await request.waitForFunction(() => document.getElementById('url').value.includes('example.test/orders'));
+  assert.equal(await request.evaluate(() => ApiLibrary.slot), 'rossi.ai-api.library.v1');
+  for (const page of [tc, auto, request]) {
+    await page.click('form[action^="/cbt/ai-"] button');
+    await page.waitForSelector('#cbt-login');
+    if (page === tc) assert.equal(await auto.isVisible('#ai-draft'), true);
+  }
+  assert.deepEqual(errors, []);
+}
+
 for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
+  test(engine + ' private AI CBT pages, prompts and round trips', {timeout:100000}, t => aiPages(t, engine));
   test(engine + ' CBT screen picker, paired requests, draft isolation and device steps', {timeout:80000},
     t => checkPicker(t,engine));
   test(engine + ' API CBT browser requests, vault, link, JSON and logout', {timeout:100000}, t => testApiEditor(t, engine));
