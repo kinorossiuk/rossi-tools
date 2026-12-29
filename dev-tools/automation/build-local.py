@@ -16,7 +16,7 @@ output = source.parents[1] / "tmp" / "rossi-automation-local"
 runtime = (
     "android.cjs", "capture.cjs", "public-page.cjs", "ios.cjs", "start.cjs",
     "editor.html", "editor.css", "editor.js", "scenario.js", "demo.js", "screen.js",
-    "ios-targets.js", "android-targets.js",
+    "ios-targets.js", "android-targets.js", "web-targets.js",
     "package.json", "package-lock.json",
 )
 shared = ("credentials.cjs", "login.css", "pages.cjs", "service.cjs", "setup.cjs")

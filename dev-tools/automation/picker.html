@@ -1,0 +1,80 @@
+<section class="pick-bar" aria-label="화면에서 대상 선택">
+  <button id="pick-device" aria-haspopup="dialog">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/></svg>
+    기기 화면에서 선택
+  </button>
+  <button id="pick-web" aria-haspopup="dialog" hidden>
+    <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3M2 9h20"/></svg>
+    웹페이지에서 선택
+  </button>
+  <p class="hint" id="pick-hint"></p>
+  <button id="pick-stop" class="quiet" hidden>연결 종료</button>
+</section>
+<dialog id="pick" aria-labelledby="pick-title">
+  <div class="panel-head">
+    <h2 id="pick-title">기기 화면에서 선택</h2>
+    <button id="pick-close" autofocus>닫기</button>
+  </div>
+  <form id="pick-form" autocomplete="off">
+    <div class="pick-row">
+      <label>편집 중인 기기
+        <select id="pick-host">
+          <option value="dex">삼성 DeX</option>
+          <option value="win">Windows</option>
+          <option value="mac">macOS</option>
+        </select>
+      </label>
+      <label id="pick-mobile">가져올 화면
+        <select id="pick-platform">
+          <option value="android">Android 앱</option>
+          <option value="ios">iOS 앱</option>
+          <option value="chrome">Android Chrome</option>
+        </select>
+      </label>
+      <label id="pick-desktop">미리보기 브라우저
+        <select id="pick-browser">
+          <option value="chromium">Chromium</option>
+          <option value="firefox">Firefox</option>
+          <option value="webkit">WebKit</option>
+        </select>
+      </label>
+    </div>
+    <label id="pick-address">시작 URL
+      <input id="pick-url" type="text" inputmode="url" spellcheck="false" autocapitalize="none" maxlength="2048" placeholder="example.com (기본 HTTPS)">
+    </label>
+    <section id="pick-prepare">
+      <div class="pick-heading">
+        <h3>1. 연결 도구 실행</h3>
+        <button id="pick-download" type="button">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+          <span id="pick-download-label"></span>
+        </button>
+      </div>
+      <p id="pick-instructions"></p>
+      <div class="pick-command" hidden>
+        <code id="pick-command"></code>
+        <button type="button" id="pick-copy">복사</button>
+      </div>
+      <details id="pick-help">
+        <summary id="pick-summary">첫 연결 준비</summary>
+        <ol id="pick-steps"></ol>
+        <p>편집기는 Chrome, Edge 또는 Firefox에서 열고 로컬 네트워크 접근을 허용하세요. 웹 미리보기는 WebKit도 지원합니다. 연결 코드는 5분 동안 한 번만 사용할 수 있습니다. 30분간 사용하지 않으면 연결 도구가 종료됩니다.</p>
+      </details>
+    </section>
+    <div id="pick-pair">
+      <label for="pick-code">2. 연결 도구에 표시된 8자리 코드</label>
+      <input id="pick-code" type="password" autocomplete="off" inputmode="numeric" maxlength="8" placeholder="연결 코드 8자리">
+    </div>
+    <div id="pick-paired" hidden>
+      <span id="pick-connection"></span>
+      <button type="button" id="pick-disconnect">연결 종료</button>
+    </div>
+    <p id="pick-next"></p>
+    <div class="pick-submit">
+      <button type="button" id="pick-files">PNG와 XML로 선택</button>
+      <button id="pick-go" class="primary" type="submit">연결</button>
+    </div>
+    <p id="pick-status" role="status"></p>
+    <p class="hint">개인정보와 알림을 닫고 진행하세요. 화면은 이 기기에서만 읽습니다. 미리보기에서 고른 동작은 시나리오를 실행할 때 적용됩니다.</p>
+  </form>
+</dialog>

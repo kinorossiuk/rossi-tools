@@ -1,5 +1,23 @@
 # ROSSI TOOLS 자동화 작성 도구
 
+## 비공개 CBT에서 화면을 보며 단계 만들기
+
+[자동화 CBT](https://rossiuk.xyz/cbt/automation/)에 로그인하고 상단의 **기기 화면에서 선택** 또는 **웹페이지에서 선택**을 누릅니다. 실행 OS가 다르면 먼저 변경하세요. 편집기는 Chrome, Edge 또는 Firefox에서 열고 로컬 네트워크 접근을 허용하세요. 웹 미리보기에는 별도 Chromium, Firefox 또는 WebKit 창을 사용합니다.
+
+| 편집 환경 | 가져올 화면 | 처음 할 일 |
+|---|---|---|
+| 삼성 DeX | 같은 휴대폰의 기본 화면 | Termux에 저장소 접근을 허용한 뒤 DeX 연결 도구를 실행합니다. Wi-Fi에서 [무선 디버깅](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi)을 켜고 스마트폰 안에서만 페어링합니다. |
+| Windows · macOS | 웹페이지 | PC 연결 도구의 ZIP을 풀고 선택한 브라우저 이름의 실행 파일을 사용합니다. 새 창에서 이동하거나 스크롤하면 편집기에서 현재 화면을 다시 가져옵니다. |
+| Windows · macOS | Android 앱 · Chrome | Android 연결 파일을 실행하고 USB 디버깅을 승인한 기기나 에뮬레이터를 고릅니다. |
+| Windows · macOS | iOS 앱 | iOS 연결 파일을 실행합니다. Appium Inspector에서 연 XCUITest 네이티브 앱 세션 ID를 입력합니다. [Windows 직접 연결 조건](https://appium.github.io/appium-xcuitest-driver/v12/guides/non-macos-hosts/)을 확인하세요. |
+
+1. 도구 창의 8자리 연결 코드를 편집기에 입력합니다. Android 무선 페어링의 6자리 코드는 Termux에서만 사용합니다. DeX에서는 Python과 android-tools를 사용하며 Node.js가 필요하지 않습니다.
+2. 민감한 정보와 알림을 닫고 **현재 화면 가져오기**를 누릅니다. DeX에서 휴대폰 앱에 초점을 옮겨야 하면 **3초 후 가져오기**를 켭니다. 스크린샷과 항목 정보는 이 기기에서만 처리합니다.
+3. 파란 테두리 안의 입력칸이나 버튼을 누릅니다. 제안된 동작과 선택자를 확인하고 **단계 추가**를 누릅니다. 화면을 바꾸려면 실제 페이지나 기기에서 직접 조작하고 다시 가져오세요. 파일만 사용하려면 **PNG와 XML로 선택**을 누릅니다.
+4. **연결 종료**로 도구를 닫고 필요할 때 무선 디버깅을 끕니다. 앱 식별자와 시작 Activity를 확인하고 JSON을 저장하세요. 실제 시나리오를 실행할 때는 별도 실행 환경을 준비합니다.
+
+연결 도구는 `127.0.0.1:8914`에서 동작합니다. 5분 안에 한 번만 쓸 수 있는 연결 코드를 사용하고 30분간 요청이 없으면 종료합니다. 편집기와 같은 탭에서 단계를 이어서 만들 수 있습니다. iOS는 로컬 4723 포트에서 지정한 세션의 화면과 소스만 조회합니다. PC의 웹 창은 임시 프로필이며 열어 둔 다른 브라우저의 쿠키나 로그인 내용을 가져오지 않습니다.
+
 ## 독립 실행
 
 [독립 실행 안내](LOCAL.md)에 따라 **Rossi-Automation.html**을 브라우저로 열거나 ZIP의 **Start.command**를 실행합니다. HTML에서는 네트워크 없이 편집과 코드 생성, Android·iOS 화면 파일 가져오기가 가능합니다. ZIP에서는 공개 웹과 Android 화면, Mac의 XCUITest 세션을 사용할 수 있습니다. Git 저장소와 원격 검증 서버는 사용하지 않습니다.
@@ -69,6 +87,7 @@ HTML만 만들려면 `python3 -IB dev-tools/automation/build-local.py --html-onl
 
 ```sh
 node --test dev-tools/automation/tests/scenario.test.cjs
+python3 -IB dev-tools/automation/tests/bridge.py -b
 python3 dev-tools/automation/build-local.py
 ```
 

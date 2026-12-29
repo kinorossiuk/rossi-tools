@@ -90,6 +90,7 @@ const RossiScreen = (() => {
     stage.hidden = false;
     el('scroll').scrollTo(0, 0);
     resize();
+    if (!items.length) feedback('선택할 수 있는 요소가 없습니다. 다른 화면을 열거나 접근성 이름과 ID를 확인하세요.', true);
   }
 
   function clear() {
@@ -123,27 +124,39 @@ const RossiScreen = (() => {
     return tree.result();
   }
 
-  async function readPair(files, config) {
-    const png = files.find(file => /\.png$/i.test(file.name));
-    const xml = files.find(file => /\.xml$/i.test(file.name));
-    if (files.length !== 2 || !png || !xml) throw new Error('같은 화면의 PNG와 XML을 한 개씩 함께 선택하세요.');
-    if (png.size > 12 * 1024 * 1024 || xml.size > 6 * 1024 * 1024) throw new Error('PNG는 12MB, XML은 6MB까지 지원합니다.');
-    const header = new DataView(await png.slice(0, 24).arrayBuffer());
+  function pngSize(header) {
     if (header.byteLength < 24 || header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a ||
         header.getUint32(12) !== 0x49484452) throw new Error('PNG 캡처를 확인하세요.');
     const width = header.getUint32(16), height = header.getUint32(20);
     if (!width || !height || width > 16384 || height > 16384 || width * height > 32000000) {
       throw new Error('캡처 크기를 확인하세요. 최대 3,200만 화소까지 지원합니다.');
     }
+    return { width, height };
+  }
+
+  function hierarchy(config, pkg, xml, { width, height }) {
     const android = config.platform === 'android';
-    const collector = android ? RossiAndroid.collector(config.appPackage.trim()) : RossiIOS.collector();
-    const tree = fromFile(await xml.text(), collector);
+    const collector = android ? RossiAndroid.collector(pkg, config.target === 'web') : RossiIOS.collector();
+    const tree = fromFile(xml, collector);
     if (android) {
-      if (!tree.appPackage || !/^[\w.]+$/.test(tree.appPackage)) throw new Error('Android 패키지명과 화면 XML을 확인하세요.');
+      if (!tree.appPackage || !/^[\w.]+$/.test(tree.appPackage)) {
+        throw new Error('휴대폰 기본 화면의 앱과 Android 패키지명을 확인하세요.');
+      }
       if (tree.items.some(box => box.x + box.w > width || box.y + box.h > height)) {
         throw new Error('XML의 대상이 캡처 범위를 벗어납니다. 같은 방향의 원본 전체 화면을 사용하세요.');
       }
     }
+    return tree;
+  }
+
+  async function readPair(files, config) {
+    const png = files.find(file => /\.png$/i.test(file.name));
+    const xml = files.find(file => /\.xml$/i.test(file.name));
+    if (files.length !== 2 || !png || !xml) throw new Error('같은 화면의 PNG와 XML을 한 개씩 함께 선택하세요.');
+    if (png.size > 12 * 1024 * 1024 || xml.size > 6 * 1024 * 1024) throw new Error('PNG는 12MB, XML은 6MB까지 지원합니다.');
+    const header = new DataView(await png.slice(0, 24).arrayBuffer());
+    const size = pngSize(header);
+    const tree = hierarchy(config, config.appPackage?.trim(), await xml.text(), size);
     const data = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result.split(',')[1]);
@@ -151,6 +164,42 @@ const RossiScreen = (() => {
       reader.readAsDataURL(png);
     });
     return { ...tree, image: data };
+  }
+
+  async function readConnected(params, signal) {
+    const { reader, config } = options;
+    const op = params.source || 'web';
+    const query = { op };
+    if (op === 'ios') query.session = params.session;
+    if (op === 'android') query.serial = params.serial;
+    const data = await reader.request(query, signal);
+    signal.throwIfAborted();
+    const invalid = new Error('연결 도구의 화면 데이터를 확인하세요.');
+    if (op === 'devices') {
+      if (!Array.isArray(data?.devices) || data.devices.length > 100 ||
+          data.devices.some(d => typeof d?.label !== 'string' || typeof d.serial !== 'string' ||
+            !/^[a-zA-Z0-9][\w.:-]{0,190}$/.test(d.serial))) throw invalid;
+      return data;
+    }
+    if (typeof data?.image !== 'string' || data.image.length > 16 * 1024 * 1024) throw invalid;
+    if (op === 'web') {
+      if (!data.image.startsWith('/9j/') || !Array.isArray(data.items) || data.items.length > 500 ||
+          data.items.some(item => !item || !['click', 'input', 'check'].includes(item.kind)
+            || ['x','y','w','h'].some(k => !Number.isFinite(item[k]) || item[k] < 0 || item[k] > 16384)
+            || ['title','css','text'].some(k => typeof item[k] !== 'string' || item[k].length > 1024)
+            || !item.css || (item.testId !== undefined && typeof item.testId !== 'string'))) throw invalid;
+      return data;
+    }
+    if (typeof data.xml !== 'string' || data.xml.length > 6 * 1024 * 1024) throw invalid;
+    const header = Uint8Array.from(atob(data.image.slice(0, 32)), c => c.charCodeAt(0));
+    const size = pngSize(new DataView(header.buffer));
+    if (op === 'android') {
+      if (!/^[\w.]+$/.test(data.appPackage || '') || !/^[\w.$]+$/.test(data.appActivity || '')) throw invalid;
+      if (config.target === 'web' && !['com.android.chrome', 'com.chrome.beta', 'org.chromium.chrome'].includes(data.appPackage)) {
+        throw new Error('휴대폰의 Chrome에서 대상 웹페이지를 먼저 열어 주세요.');
+      }
+    }
+    return { ...hierarchy(config, data.appPackage, data.xml, size), image: data.image, appActivity: data.appActivity };
   }
 
   async function fetchScreen(params, signal) {
@@ -166,26 +215,36 @@ const RossiScreen = (() => {
   async function load(list = false, files = null) {
     clear();
     const job = request = new AbortController();
-    const { config, device, ios } = options;
+    const { config, device, ios, reader } = options;
     const serial = el('devices').value;
     const params = ios ? { source: 'ios', session: el('session').value.trim() }
       : device ? { source: list ? 'devices' : 'android', serial, web: config.target === 'web' ? '1' : '0' }
       : { url: new URL(config.url).href, mobile: config.tool === 'appium' ? '1' : '0' };
     el('origin').textContent = ios ? 'iOS' : device ? 'Android' : new URL(params.url).host;
-    el('refresh').textContent = device ? '기기 목록 새로고침' : '다시 불러오기';
+    el('refresh').textContent = device ? '기기 목록 새로고침' : reader ? '현재 화면 다시 가져오기' : '다시 불러오기';
     el('attach').disabled = el('refresh').disabled = el('connect').disabled = el('devices').disabled = true;
     if (list) el('devices').replaceChildren();
     el('message').hidden = false;
     el('message').textContent = list ? '연결된 기기를 찾고 있습니다…' : '화면을 불러오고 있습니다…';
     try {
-      const data = files ? await readPair(files, config) : await fetchScreen(params, job.signal);
+      if (!list && !files && reader?.target === 'dex' && el('defer').checked) {
+        for (let left = 3; left > 0; --left) {
+          el('message').textContent = left + '초 뒤에 화면을 읽습니다. 휴대폰에서 대상 앱을 선택하세요.';
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          if (request !== job || !dialog.open) return;
+        }
+        el('message').textContent = '휴대폰 화면을 읽고 있습니다…';
+      }
+      const data = files ? await readPair(files, config) : reader
+        ? await readConnected(params, job.signal) : await fetchScreen(params, job.signal);
       if (request !== job) return;
       if (list) {
         const devices = data.devices;
         el('devices').replaceChildren(...devices.map(d => new Option(d.label, d.serial)));
         if (devices.some(d => d.serial === config.udid)) el('devices').value = config.udid;
         el('message').textContent = devices.length
-          ? '기기에서 원하는 화면을 열고 현재 화면 가져오기를 누르세요. 민감한 정보는 미리 닫아 주세요.'
+          ? reader?.target === 'dex' ? '휴대폰 기본 화면에 앱을 열고 현재 화면 가져오기를 누르세요. 전환할 시간이 필요하면 3초 후 가져오기를 켜세요.'
+          : '기기에서 원하는 화면을 열고 현재 화면 가져오기를 누르세요. 민감한 정보는 미리 닫아 주세요.'
           : '연결된 기기가 없습니다. 도구를 실행한 컴퓨터에서 Android 에뮬레이터를 열거나 USB 디버깅을 허용한 테스트 기기를 연결하세요.';
         return;
       }
@@ -202,7 +261,7 @@ const RossiScreen = (() => {
         }
       } else if (device) {
         connected = files ? { appPackage: data.appPackage }
-          : { udid: serial, appPackage: data.appPackage, appActivity: data.appActivity };
+          : { udid: reader?.target === 'dex' ? '' : serial, appPackage: data.appPackage, appActivity: data.appActivity };
         el('origin').textContent = data.appPackage;
       }
       // Large targets first so a nested control wins a touch inside its parent.
@@ -294,12 +353,17 @@ const RossiScreen = (() => {
   });
   function open(context) {
     const ios = context.device && context.config.platform === 'ios';
-    const live = document.documentElement.dataset.mode === 'local';
-    const offline = document.documentElement.dataset.mode === 'offline';
+    const live = Boolean(context.reader) || document.documentElement.dataset.mode === 'local';
+    const offline = !context.reader && document.documentElement.dataset.mode === 'offline';
     options = { ...context, ios };
     el('device').hidden = !context.device || ios || offline;
+    el('delay').hidden = context.reader?.target !== 'dex';
+    el('defer').checked = false;
     el('source').hidden = !context.device || context.config.target !== 'app';
     el('live').hidden = !ios || !live;
+    el('live').querySelector('.hint').textContent = context.reader
+      ? '이 컴퓨터의 127.0.0.1:4723에서 열어 둔 XCUITest 세션의 화면만 읽습니다.'
+      : '이 Mac의 127.0.0.1:4723에서 실행 중인 XCUITest 세션을 사용합니다.';
     el('refresh').hidden = ios || offline;
     el('width').hidden = !context.device;
     el('title').textContent = ios ? 'iOS 화면 미리보기' : offline ? 'Android 화면 미리보기'
@@ -311,6 +375,13 @@ const RossiScreen = (() => {
       : context.config.target === 'web'
         ? '기기의 Chrome에서 웹페이지를 먼저 열어 주세요. 고유한 문구를 선택하면 기기 ID를 적용합니다.'
         : '파일에서 선택하면 앱 패키지명만 적용됩니다. 실행 Activity와 기기 설정을 확인하세요.';
+    if (context.reader) {
+      el('title').textContent = ios ? 'iOS 화면에서 선택' : context.device
+        ? (context.reader.target === 'dex' ? '이 휴대폰 화면에서 선택' : 'Android 화면에서 선택') : '웹페이지에서 선택';
+      el('explain').textContent = ios ? '앱의 Bundle ID와 기기 설정은 직접 입력하세요. 화면이 바뀌면 다시 가져오세요.'
+        : context.device ? '휴대폰에서 화면을 바꾼 뒤 다시 가져오세요. 테두리를 누르면 단계에 사용할 대상만 선택됩니다.'
+        : '새 브라우저 창에서 이동하거나 스크롤한 후 현재 화면을 다시 가져오세요. 테두리를 누르면 대상만 선택됩니다.';
+    }
     el('add').hidden = context.editing !== -1;
     el('use').textContent = context.editing === -1 ? '편집기로 가져오기' : (context.editing + 1) + '번 단계 수정에 사용';
     action.replaceChildren(...actionTypes(options.config).filter(type => actions[type].locator)

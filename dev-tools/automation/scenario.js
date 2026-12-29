@@ -316,7 +316,7 @@ if __name__ == "__main__":
     return clean.config.tool === 'playwright' ? playwright(clean) : appium(clean);
   }
 
-  return { actions, defaults, actionTypes, selectorTypes, validateStep, validate, generate,
+  return { actions, defaults, actionTypes, selectorTypes, validateConfig, validateStep, validate, generate,
     demoUrl, demoPage, demoSuccess, demoForm: orderForm(false) };
 })();
 

@@ -6,6 +6,7 @@
   const mode = document.documentElement.dataset.mode;
   const offline = mode === 'offline';
   const local = mode === 'local';
+  const picker = typeof RossiPicker !== 'undefined' ? RossiPicker : null;
   // Recheck a server session after logout. Offline tabs have no session to
   // check and a reload on history restore would discard every draft.
   if (!offline) window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
@@ -17,7 +18,7 @@
   }
   if (offline) {
     byId('intro').textContent = '오프라인에서 시나리오를 작성하고 코드를 생성하세요.';
-    byId('online-guide').hidden = true;
+    if (!picker) byId('online-guide').hidden = true;
   }
   const settings = byId('settings');
   const toolButtons = document.querySelectorAll('[data-tool]');
@@ -87,9 +88,12 @@
     const iosApp = current.platform === 'ios' && current.target === 'app';
     const androidApp = current.platform === 'android' && current.target === 'app';
     byId('screen-start').hidden = offline || current.target === 'app';
-    byId('device-start').hidden = !(iosApp || androidApp || (!offline && current.platform === 'android'));
-    byId('device-open').textContent = iosApp ? 'iOS 화면 미리보기' : offline ? 'Android 화면 미리보기' : '기기 화면 미리보기';
-    byId('device-hint').textContent = iosApp
+    byId('device-start').hidden = !(iosApp || androidApp || ((!offline || picker) && current.platform === 'android'));
+    byId('device-open').textContent = picker ? '화면 가져오기' : iosApp ? 'iOS 화면 미리보기' : offline ? 'Android 화면 미리보기' : '기기 화면 미리보기';
+    byId('device-hint').textContent = picker
+      ? (iosApp ? '연결한 iPhone의 Appium 세션이나 화면 파일을 사용하세요.'
+        : androidApp ? 'Android 기기나 화면 파일에서 대상을 고르세요.' : '기기의 Chrome에서 테스트할 페이지를 여세요.')
+      : iosApp
       ? (local ? '이 Mac의 XCUITest 세션 또는 같은 화면의 PNG와 XML을 사용하세요.' : '전체 화면 PNG와 XCUITest XML을 여세요.')
       : offline ? '전체 화면 PNG와 UIAutomator XML을 여세요.'
       : (local ? '이 컴퓨터' : '검증 서버') + '에 연결된 Android 에뮬레이터나 실기기를 선택하세요.';
@@ -187,9 +191,31 @@
   }
 
   byId('screen-open').addEventListener('click', () => openScreen(false));
-  byId('device-open').addEventListener('click', () => openScreen(true));
+  byId('device-open').addEventListener('click', () => picker ? picker.open(true) : openScreen(true));
 
-  function openScreen(device) {
+  picker?.bind({
+    current: () => draft.config,
+    find(config) {
+      return drafts.get(key(config))?.config || config;
+    },
+    download,
+    proceed(config, reader) {
+      // Real captures always go to the work draft, even during a practice run.
+      if (drafts.get(key(config)) !== draft) activate(config);
+      if (reader?.url) {
+        const change = (name, value) => {
+          const field = settings.querySelector('[name="' + name + '"]');
+          field.value = value;
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        if (config.tool === 'playwright') change('browser', reader.target);
+        change('url', reader.url);
+      }
+      openScreen(config.tool === 'appium', reader);
+    },
+  });
+
+  function openScreen(device, reader = null) {
     const url = draft.config.url?.trim();
     let address;
     try { address = new URL(url); } catch {}
@@ -202,7 +228,7 @@
     clearScreenHint();
     const owner = draft;
     RossiScreen.open({
-      config: draft.config, editing: draft.editing, device,
+      config: draft.config, editing: draft.editing, device, reader,
       apply(form, add, connected) {
         if (owner !== draft || draft.config.url?.trim() !== url) throw new Error('시작 화면을 다시 불러오세요.');
         const step = add ? validateStep(draft.config, form) : null;
