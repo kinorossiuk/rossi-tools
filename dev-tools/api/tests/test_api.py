@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixture import running, target_server
 from curl_import import parse_curl
-from server import Editor, TTL, new_auth
+from server import Editor, TTL, derive, new_auth, validate_new_password
 from transport import Exchange, MAX_BODY, Problem, _allowed, destination
 
 
@@ -181,6 +181,32 @@ class LocalEditor(FixtureCase):
         data = {"id": secrets.token_hex(12), "url": self.target.origin, "timeout": 4, "method": "GET", **value}
         code, _, response = self.request(path, "POST", json.dumps(data), self.headers)
         return code, response
+
+    def test_new_password_policy_and_existing_login(self):
+        for value in ("가" * 14, " " * 12 + "short", "abcd" * 5, "rossi-tools" + "1" * 5,
+                      "x" * 15 + "\x00", "🌱" * 64 + "x", secrets.token_hex(65)):
+            with self.assertRaises(Problem):
+                validate_new_password(value)
+        validate_new_password("사용할 새로운 예시 문구입니다.")
+        validate_new_password(secrets.token_hex(64))
+        legacy = secrets.token_hex(6)
+        salt = secrets.token_bytes(16)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "api.auth"
+            path.write_text(f"scrypt:{salt.hex()}:{derive(legacy, salt).hex()}\n")
+            path.chmod(0o600)
+            with Editor(0, path) as app:
+                self.assertEqual(app.login(legacy, "")[1], 303)
+
+    def test_local_pause_does_not_lock_out_device_permanently(self):
+        self.assertEqual(self.request("login", "POST", "password=x&password=y", self.form)[0], 400)
+        for expected in [401, 401, 401, 401, 429]:
+            code, headers, _ = self.request("login", "POST", "password=incorrect", self.form)
+            self.assertEqual(code, expected)
+        self.assertTrue(1 <= int(headers["Retry-After"]) <= 60)
+        self.assertEqual(self.editor.login(self.password, "")[1], 429)
+        self.editor.retry = time.monotonic() - 1
+        self.login()
 
     def test_pages_login_expiry_logout(self):
         self.assertEqual(self.editor.server_address[0], "127.0.0.1")

@@ -7,6 +7,7 @@ import getpass
 import hashlib
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 import webbrowser
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,7 +59,21 @@ def read_auth(path):
     return value
 
 
+def validate_new_password(password):
+    # The browser measures input maxlength in UTF-16 code units.
+    clean = password.strip()
+    if re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", password):
+        raise Problem("제어 문자를 제외하고 입력하세요.")
+    if len(clean) < 15 or len(password.encode("utf-16-le")) > 256:
+        raise Problem("양 끝 공백을 제외하고 15자 이상, 브라우저 입력 기준 128자 이내로 입력하세요.")
+    if (re.fullmatch(r"(.{1,8})\1+", clean)
+            or re.fullmatch(r"(?:password|qwerty|administrator|rossi[ ._-]?tools|rossiuk(?:\.xyz)?)[0-9!@#$._-]*", clean, re.I)
+            or re.fullmatch(r"(?:1234567890|0123456789){1,2}[0-9]{5,10}", clean)):
+        raise Problem("쉽게 추측할 수 있는 비밀번호입니다. 다른 문구를 사용하세요.")
+
+
 def new_auth(path, password):
+    validate_new_password(password)
     # Same format as the project's existing, separate API preview account.
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     check_file(path.parent, True)
@@ -77,12 +93,21 @@ def prepare(path):
     if not sys.stdin.isatty():
         raise Problem("처음에는 터미널에서 실행해 API 도구 전용 비밀번호를 설정하세요.")
     print("이 기기에서만 쓸 API 도구 로그인 비밀번호를 정하세요. 입력한 글자는 표시되지 않습니다.")
-    while True:
-        password = getpass.getpass("새 비밀번호 (12~128자)  ")
-        if len(password.strip()) >= 12 and len(password) <= 128 and getpass.getpass("비밀번호 확인  ") == password:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        while True:
+            try:
+                password = getpass.getpass("새 비밀번호 (15~128자)  ")
+                validate_new_password(password)
+                if getpass.getpass("비밀번호 확인  ") != password:
+                    raise Problem("비밀번호가 일치하지 않습니다.")
+            except getpass.GetPassWarning:
+                raise Problem("입력을 숨길 수 없습니다. 비공개 터미널에서 다시 실행하세요.") from None
+            except Problem as error:
+                print(error)
+                continue
             new_auth(path, password)
             return
-        print("비밀번호 길이와 일치 여부를 확인하세요.")
 
 
 class Editor(ThreadingHTTPServer):
@@ -136,6 +161,7 @@ class Editor(ThreadingHTTPServer):
                 if self.failures >= 5:
                     self.failures = 0
                     self.retry = time.monotonic() + 60
+                    return None, 429
                 return None, 401
             self.failures = self.retry = 0
             self.evict(previous)
@@ -192,7 +218,8 @@ class Handler(BaseHTTPRequestHandler):
     def login_page(self, code=200):
         error = {401: "API 도구 비밀번호를 확인하세요.", 429: "로그인 시도가 많습니다. 1분 후 다시 시도하세요."}
         html = (ROOT / "web/login.html").read_text("utf-8").replace("@@ERROR@@", error.get(code, ""))
-        self.send(code, html, "text/html")
+        headers = [("Retry-After", str(max(1, math.ceil(self.server.retry - time.monotonic()))))] if code == 429 else []
+        self.send(code, html, "text/html", headers)
 
     def body(self, limit):
         size = self.headers.get("Content-Length", "")
@@ -271,8 +298,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.evict(token)
                     return self.redirect("")
                 if self.path == "/api/login":
-                    password = parse_qs(self.body(2048)).get("password", [""])[0]
-                    new, code = self.server.login(password, token)
+                    values = parse_qs(self.body(2048), keep_blank_values=True, errors="strict", max_num_fields=8)
+                    if len(values.get("password", [])) != 1:
+                        return self.send(400)
+                    new, code = self.server.login(values["password"][0], token)
                     return self.redirect(new) if new else self.login_page(code)
             if self.path not in {"/api/send", "/api/cancel", "/api/curl"}:
                 return self.send(404)
