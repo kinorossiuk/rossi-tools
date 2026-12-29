@@ -33,7 +33,7 @@ AUTH = Path.home() / ".local" / "state" / "rossi-preview" / "api.auth"
 COOKIE = "ROSSI_LOCAL_API"
 TTL = 24 * 60 * 60
 ASSETS = {"app.css": "text/css", **{f"{name}.js": "text/javascript"
-          for name in ("model", "app", "transfer", "library", "ui")}}
+          for name in ("model", "app", "transfer", "library", "ui", "local")}}
 
 
 def derive(password, salt):

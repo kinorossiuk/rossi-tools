@@ -11,6 +11,7 @@
   <script src="transfer.js" defer></script>
   <script src="library.js" defer></script>
   <script src="ui.js" defer></script>
+  <script src="local.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -19,6 +20,7 @@
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="m3 3 18 9-18 9 3-9-3-9ZM6 12h14"/></symbol>
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-7h9v7"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4m-6.8 7 6.8 4"/></symbol>
     <symbol id="i-import" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v12h5"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
@@ -67,14 +69,16 @@
         <div class="request-title">
           <input id="name" maxlength="120" aria-label="요청 이름" autocomplete="off">
           <button class="subtle" id="curl-copy" title="cURL 명령 보기">&lt;/&gt; cURL</button>
+          <button class="secondary" id="share" hidden><svg><use href="#i-share"/></svg>공유</button>
           <button class="secondary" id="save" aria-keyshortcuts="Control+S Meta+S"><svg><use href="#i-save"/></svg>저장</button>
         </div>
         <div id="bar">
           <select aria-label="HTTP 메서드" id="method"></select>
-          <input type="text" id="url" aria-label="요청 URL" placeholder="http://localhost:8080/health 또는 {{baseUrl}}/health" spellcheck="false" autocomplete="off">
+          <input type="text" id="url" aria-label="요청 URL" placeholder="API 주소 또는 {{baseUrl}}/orders/{{id}}" spellcheck="false" autocomplete="off">
           <button class="primary" id="send" aria-keyshortcuts="Control+Enter Meta+Enter" title="전송 (Ctrl+Enter)"><svg><use href="#i-send"/></svg><span>전송</span></button>
           <button id="abort" hidden>취소</button>
         </div>
+        <button class="bindings" id="bindings" hidden></button>
         <div class="section-tabs" id="request-tabs" aria-label="요청 옵션">
           <button data-pane="params">파라미터 <small></small></button>
           <button data-pane="headers">헤더 <small></small></button>
@@ -125,6 +129,10 @@
           <svg viewBox="0 0 72 48" aria-hidden="true"><path d="M4 12h51m-8-8 8 8-8 8M68 36H17m8-8-8 8 8 8"/><circle cx="7" cy="36" r="3"/><circle cx="65" cy="12" r="3"/></svg>
           <strong id="empty-title"></strong>
           <p id="empty-detail"></p>
+          <div id="quick-actions" hidden>
+            <button id="quick-import" class="secondary">cURL · JSON 가져오기</button>
+            <button id="quick-vars" class="secondary">환경 변수 설정</button>
+          </div>
         </div>
         <div id="result" hidden>
           <div class="section-tabs" id="response-tabs" aria-label="응답 보기">
@@ -133,7 +141,7 @@
             <button data-result="headers">헤더</button>
             <button data-result="checks">검증 결과</button>
             <button id="copy" class="icon" title="표시한 내용 복사" aria-label="표시한 내용 복사"><svg><use href="#i-copy"/></svg></button>
-            <button id="download" class="icon" title="응답 저장" aria-label="응답 저장"><svg><use href="#i-import"/></svg></button>
+            <button id="response-download" class="icon" title="응답 저장" aria-label="응답 저장"><svg><use href="#i-import"/></svg></button>
           </div>
           <div id="output" tabindex="0"></div>
         </div>

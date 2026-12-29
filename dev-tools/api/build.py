@@ -7,7 +7,7 @@ FILES = (
     "README.md", "Start-DeX.sh", "Start.command", "Start-Windows.cmd",
     "server.py", "transport.py", "curl_import.py",
     "web/login.html", "web/index.html", "web/app.css", "web/app.js", "web/model.js",
-    "web/transfer.js", "web/library.js", "web/ui.js",
+    "web/transfer.js", "web/library.js", "web/ui.js", "web/local.js",
 )
 
 
@@ -15,7 +15,7 @@ def build(output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, "w") as package:
         for name in FILES:
-            path = ROOT / name
+            path = ROOT / ("tests/loopback.md" if name == "README.md" else name)
             if path.is_symlink() or not path.resolve().is_relative_to(ROOT):
                 raise ValueError("예상하지 않은 파일입니다.")
             body = path.read_text("utf-8")

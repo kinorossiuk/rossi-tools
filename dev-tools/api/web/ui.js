@@ -89,7 +89,7 @@ const ApiUI = (() => {
       dialog.scrollTop = 0;
       const first = dialog.querySelector('#dialog-content input:not([type=checkbox]):not([type=file]),textarea');
       if (first && !first.readOnly) first.focus({ preventScroll: true });
-      else $('back').hidden ? $('confirm').focus() : $('back').focus();
+      else ($('back').hidden ? $('confirm') : $('back')).focus({ preventScroll: true });
     });
   }
 
@@ -112,7 +112,8 @@ const ApiUI = (() => {
     });
     const line = container('add-line', add);
     if (checks) line.append(el('span', '경로 예시  $.items[0].name  ·  문자열 숫자는 "123"처럼 입력'));
-    if (env) line.append(el('span', '숨김은 값 표시만 가립니다.'));
+    if (env) line.append(el('span', document.body.dataset.mode === 'browser'
+      ? '숨김 값은 설정 공유에서 제외합니다.' : '숨김은 값 표시만 가립니다.'));
     host.replaceChildren(grid, line);
 
     function draw() {
@@ -259,7 +260,8 @@ const ApiUI = (() => {
     } catch { throw Error('클립보드 권한을 확인하거나 직접 선택해 복사하세요.'); }
   }
   function download(name, text) {
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const type = name.endsWith('.json') ? 'application/json' : 'text/plain';
+    const url = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' }));
     const a = el('a');
     a.href = url;
     a.download = name;

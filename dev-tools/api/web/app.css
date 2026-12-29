@@ -164,7 +164,7 @@ h2 { font-size:16px; font-weight:700; letter-spacing:-.03em }
 #response-tabs { padding:0 23px; min-height:39px }
 #response-tabs button { min-height:37px }
 #copy { margin-left:auto }
-#download { margin-left:-15px }
+#response-download { margin-left:-15px }
 #output { flex:1; min-height:0; overflow:auto; padding:15px 23px 25px; background:#fbfcfc; font:13px/1.7 var(--mono) }
 #output pre { font:inherit; white-space:pre-wrap; word-break:break-word; counter-reset:line }
 #output .line { display:block; padding-left:44px; position:relative; min-height:1.7em }
@@ -195,6 +195,29 @@ dialog::backdrop { background:#112d2b70 }
 #dialog-content textarea { max-height:41dvh }
 #dialog-content .rowline { flex-wrap:nowrap; margin:0 }
 #dialog-content .rowline select { min-width:0; flex:1 }
+.connected.expiring { color:#ffcf80 }
+.connected.expiring::before { background:currentColor }
+.bindings { margin:6px 0 0; background:var(--tint); color:#00684f; align-self:flex-start; padding:3px 9px; min-height:26px;
+  font-size:12px; max-width:100%; white-space:normal; text-align:left }
+.bindings.incomplete { color:#875500; background:#fff3d8 }
+.bindings:hover:enabled { box-shadow:inset 0 0 0 1px currentColor }
+#quick-actions,.share-actions { display:flex; gap:8px; flex-wrap:wrap; justify-content:center }
+#quick-actions { margin-top:8px }
+#quick-actions button { color:var(--green); background:white }
+#quick-actions button:hover { background:var(--tint) }
+.share-actions button { flex:1 0 auto }
+.share-list { display:grid; gap:7px; max-height:27dvh; overflow:auto }
+.shared-item { display:flex; align-items:baseline; gap:10px; background:var(--soft); padding:8px 12px; font-size:13px; border-radius:6px }
+.shared-item .verb { color:var(--green) }
+#dialog-content details summary,.share-summary { color:var(--green); font-weight:650; font-size:13px }
+#dialog-content details textarea { margin-top:10px }
+#dialog-content [readonly] { background:#f7faf9 }
+#dialog-content textarea[readonly] { min-height:112px; max-height:28dvh }
+#modal:has(#share-scope) { width:min(660px,94vw) }
+#dialog-content:has(#share-scope) { gap:9px; padding-block:14px 10px }
+#dialog-content:has(#share-scope) p { line-height:1.5 }
+#dialog-content:has(#share-scope) textarea { height:clamp(112px,calc(85dvh - 430px),270px) }
+#dialog-form:has(#share-scope) footer { padding-block:0 12px }
 .welcome { min-height:100dvh; display:grid; place-items:center; background:var(--nav); padding:16px }
 .login { border-radius:13px; background:white; max-width:408px; padding:32px; box-shadow:0 12px 60px #020e0a28 }
 .login .wordmark { color:var(--nav) }
@@ -211,6 +234,7 @@ dialog::backdrop { background:#112d2b70 }
   .top { height:46px }
   .workspace { height:calc(100dvh - 46px) }
   #studio { grid-template-rows:36px minmax(210px,var(--request-height,47%)) 7px minmax(125px,1fr) }
+  #studio:not(.expanded):has(.bindings:not([hidden])) { grid-template-rows:36px minmax(210px,var(--request-height,54%)) 7px minmax(125px,1fr) }
   .request { padding-top:6px }
   .request-title { margin-bottom:4px }
   #bar,#bar input,#method,#send,#abort { min-height:40px; height:40px }
@@ -271,7 +295,7 @@ dialog::backdrop { background:#112d2b70 }
   #metrics b,.outcome { padding:2px 5px }
   .section-tabs { gap:14px }
   .section-tabs button { font-size:12px; gap:4px }
-  #download { margin-left:-10px }
+  #response-download { margin-left:-10px }
   #output { max-height:65dvh; min-height:180px }
   #studio.expanded #output { max-height:none }
   .result-line { grid-template-columns:minmax(70px,32%) 1fr }
@@ -305,4 +329,13 @@ dialog::backdrop { background:#112d2b70 }
   #output pre { font-size:12px }
   #output .line { padding-left:29px }
   #output .line::before { width:20px }
+  .request-title { gap:5px }
+  .request-title button { gap:4px; padding:0 6px }
+  .request-title #curl-copy { padding-inline:3px; font-size:12px }
+  #quick-actions button { padding-inline:9px; font-size:12px }
+}
+@media(max-width:400px) {
+  .request-title button svg { display:none }
+  #name { font-size:15px }
+  .tools select { width:23vw }
 }

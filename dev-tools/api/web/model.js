@@ -23,7 +23,7 @@ const ApiModel = (() => {
   function joinURL(url, pairs) {
     const base = url.split(/[?#]/)[0];
     const search = new URLSearchParams(active(pairs).map(p => [p.key, p.value])).toString()
-      .replace(/%7B%7B([\w.-]+)%7D%7D/gi, '{{$1}}');
+      .replace(/%7B%7B\+*([\w.-]+)\+*%7D%7D/gi, '{{$1}}');
     return base + (search ? '?' + search : '');
   }
 
@@ -44,18 +44,6 @@ const ApiModel = (() => {
         .slice(0, 100).map(c => ({ ...check(c.op, string(c.value), string(c.key)), on: c.on !== false })),
       timeout: Number.isInteger(source.timeout) ? source.timeout : 15,
     };
-  }
-
-  function examples(origin) {
-    const url = origin + '/api/demo/orders';
-    return [
-      { name: '주문 단건 조회', url: url + '?id=QA-1024',
-        checks: [check('status', '200'), check('equals', 'PAID', '$.status'), check('exists', '', '$.items[0].name')] },
-      { name: '주문 등록', url, method: 'POST', mode: 'json', body: JSON.stringify({ product: '머그컵', qty: 2 }, null, 2),
-        checks: [check('status', '201'), check('equals', '24000', '$.total')] },
-      { name: '없는 주문 확인', url: url + '?id=QA-0000',
-        checks: [check('status', '404'), check('equals', 'ORDER_NOT_FOUND', '$.error')] },
-    ].map(r => normalize({ ...r, headers: [row('Accept', 'application/json')] }));
   }
 
   function fill(text, variables, encode = false) {
@@ -175,9 +163,10 @@ const ApiModel = (() => {
       }
     }
     return enabled.map(item => {
-      const { op, key } = item;
-      const label = tests[op] + (key ? ' · ' + key : '');
+      const { op } = item;
+      const label = tests[op] + (item.key ? ' · ' + item.key : '');
       try {
+        const key = fill(item.key, variables);
         const expected = fill(item.value, variables);
         if (!expected && op !== 'exists') throw Error('기대값을 입력하세요.');
         let actual, pass;
@@ -213,6 +202,6 @@ const ApiModel = (() => {
     });
   }
 
-  return { methods, tests, uid, row, rows, active, check, noBody, splitURL, joinURL, normalize, examples, fill, withProtocol, build, evaluate };
+  return { methods, tests, uid, row, rows, active, check, noBody, splitURL, joinURL, normalize, fill, withProtocol, build, evaluate };
 })();
 if (typeof module !== 'undefined') module.exports = ApiModel;

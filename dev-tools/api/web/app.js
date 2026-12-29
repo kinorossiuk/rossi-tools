@@ -3,7 +3,9 @@
   const M = ApiModel;
   const vault = ApiLibrary;
   const { $, el, container, button, input, label, toast, showError, ask, table } = ApiUI;
-  const examples = M.examples(location.origin).map((request, i) => ({ request, id: 'demo-' + i }));
+  const browser = document.body.dataset.mode === 'browser';
+  const transport = browser ? ApiBrowser : ApiLocal;
+  const examples = browser ? [] : transport.examples(location.origin).map((request, i) => ({ request, id: 'demo-' + i }));
   const tabs = [], history = [];
   const temporary = { requests: [], environments: [] };
   let stored = { requests: [], environments: [] };
@@ -20,28 +22,6 @@
     badge.dataset.verb = method;
     return badge;
   };
-
-  async function local(path, value, signal) {
-    let response;
-    try {
-      response = await fetch(path, {
-        method: 'POST', mode: 'same-origin', redirect: 'error', signal,
-        headers: { 'Content-Type': 'application/json', 'X-Rossi-API': '1' },
-        body: JSON.stringify(value),
-      });
-    } catch {
-      $('link-state').textContent = '연결 확인 필요';
-      throw Error('로컬 API 도구 실행 여부를 확인하세요. 보낸 요청은 서버에서 처리되었을 수 있습니다.');
-    }
-    if (response.status === 401) {
-      $('link-state').textContent = '로그인 필요';
-      throw Error('로그인이 만료되었습니다. 새 브라우저 탭에서 이 주소를 열어 다시 로그인하세요.');
-    }
-    $('link-state').textContent = '로컬 연결';
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok && !result.confirm) throw Error(result.error || '로컬 도구에서 요청을 처리할 수 없습니다.');
-    return result;
-  }
 
   function menu(open) {
     document.body.classList.toggle('nav-open', open);
@@ -74,10 +54,11 @@
     }
     $('tabs').querySelector('.current')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   }
-  function openRequest(request = {}, source = '', dirty = false) {
+  function openRequest(request = {}, source = '', dirty = false, envId = currentEnv) {
     const old = source && tabs.find(t => t.source === source);
     if (old) return select(old);
-    const t = { request: M.normalize(request), source, dirty, pane: 'params', view: 'pretty', results: [] };
+    const t = { request: M.normalize(request), source, envId, dirty, pane: 'params', view: 'pretty', results: [] };
+    if (browser && source && tabs.length === 1 && !tab.source && !tab.dirty && !tab.job && !tab.request.url) tabs.pop();
     tabs.push(t);
     select(t);
   }
@@ -92,6 +73,10 @@
   }
   function select(t) {
     tab = t;
+    if (browser) {
+      currentEnv = environments().some(e => e.id === t.envId) ? t.envId : '';
+      renderEnvs();
+    }
     menu(false);
     expand(false);
     const r = t.request;
@@ -120,6 +105,11 @@
     $('request-detail').scrollTop = 0;
   }
   for (const b of document.querySelectorAll('[data-pane]')) b.onclick = () => pane(b.dataset.pane);
+  function bindings(r, env) {
+    const names = ApiShare.activeReferences(r);
+    const ready = new Set(M.active(env).filter(v => v.value !== '').map(v => v.key));
+    return { names, missing: names.filter(key => !ready.has(key)) };
+  }
   function badges() {
     const r = tab.request;
     const counts = { params: M.active(r.params).length, headers: M.active(r.headers).length,
@@ -127,6 +117,15 @@
       checks: M.active(r.checks).length };
     for (const [id, count] of Object.entries(counts)) {
       document.querySelector('[data-pane=' + id + '] small').textContent = count || '';
+    }
+    if (browser) {
+      const { names, missing } = bindings(r, variables());
+      const node = $('bindings');
+      node.hidden = !names.length;
+      node.classList.toggle('incomplete', !!missing.length);
+      const fields = missing.length ? missing : names;
+      node.textContent = (missing.length ? '변수 값 입력' : '변수 수정') + '  ·  ' + fields.slice(0, 4).join(', ') +
+        (fields.length > 4 ? ' 외 ' + (fields.length - 4) + '개' : '');
     }
   }
   function changed(kind) {
@@ -218,7 +217,7 @@
   }
   for (const b of document.querySelectorAll('[data-result]')) b.onclick = () => view(b.dataset.result);
   $('copy').onclick = () => ApiUI.copy(displayed).catch(showError);
-  $('download').onclick = () => {
+  $('response-download').onclick = () => {
     const body = tab.response.body;
     let ext = 'txt';
     try { JSON.parse(body); ext = 'json'; } catch {}
@@ -226,6 +225,7 @@
   };
   function renderResponse() {
     const { response, job, results, problem } = tab;
+    $('quick-actions').hidden = !browser || !!(response || job || problem);
     $('abort').hidden = !job;
     $('send').hidden = !!job;
     $('empty').hidden = !!response;
@@ -265,7 +265,8 @@
     const t = tab;
     if (t.job || $('modal').open) return;
     const env = structuredClone(variables());
-    const envName = environments().find(e => e.id === currentEnv)?.name;
+    const envId = currentEnv;
+    const envName = environments().find(e => e.id === envId)?.name;
     const request = structuredClone(t.request);
     const job = { controller: new AbortController(), id: M.uid() };
     t.job = job;
@@ -274,24 +275,29 @@
     renderResponse();
     renderTabs();
     try {
+      if (browser) {
+        const { missing } = bindings(request, env);
+        if (missing.length) throw Error('주소 아래의 변수 값 입력에서 ' + missing.slice(0, 4).join(', ') + ' 값을 채워 주세요.');
+      }
       const data = { ...M.build(request, env), id: job.id };
       const origin = new URL(data.url).origin;
       const destination = (envName && request.url.includes('{{') ? envName + ' · ' : '') + origin;
-      let result = await local('send', data, job.controller.signal);
+      let result = await transport.send(data, job.controller.signal);
       if (result.confirm) {
         const origin = result.confirm;
         const warning = origin.startsWith('http:') ? 'HTTP 통신은 암호화되지 않습니다. 비밀번호나 토큰을 전송하기 전에 확인하세요.'
           : '회사에서 허용한 대상인지 확인하세요.';
         const allow = await ask('처음 연결하는 서버', [
           el('strong', request.method + '   ' + origin),
-          paragraph('이 기기에서 위 주소로 요청을 보냅니다. 로그인 세션이 끝날 때까지 같은 서버와 포트에 대한 전송을 허용합니다.'),
+          paragraph(browser ? '이 브라우저에서 위 주소로 직접 보냅니다. 이 창에서 같은 서버와 포트로 다시 보낼 때는 묻지 않습니다.'
+            : '이 기기에서 위 주소로 요청을 보냅니다. 로그인 세션이 끝날 때까지 같은 서버와 포트에 대한 전송을 허용합니다.'),
           caution(warning),
         ], '허용하고 전송');
         if (!allow || job.cancelled) {
           t.problem = '연결을 승인하지 않아 요청을 보내지 않았습니다.';
           return;
         }
-        result = await local('send', { ...data, approve: origin }, job.controller.signal);
+        result = await transport.send({ ...data, approve: origin }, job.controller.signal);
       }
       if (job.cancelled) return;
       t.sentVars = env;
@@ -300,7 +306,7 @@
       t.results = M.evaluate(t.request.checks, result, env);
       t.edited = !!job.edited;
       t.view = 'pretty';
-      history.unshift({ request, destination, status: result.status, time: new Date().toLocaleTimeString('ko-KR') });
+      history.unshift({ request, envId, destination, status: result.status, time: new Date().toLocaleTimeString('ko-KR') });
       history.splice(30);
       if (showingHistory) sidebar();
     } catch (error) {
@@ -319,7 +325,7 @@
     if (!job || job.cancelled) return;
     job.cancelled = true;
     job.controller.abort();
-    local('cancel', { id: job.id }).catch(() => {});
+    transport.cancel?.(job.id);
   }
   $('send').onclick = send;
   $('abort').onclick = () => stop(tab.job);
@@ -344,7 +350,7 @@
       group.append(title);
       for (const entry of matches) {
         const { id, request: r } = entry;
-        const open = button('', () => openRequest(r, id));
+        const open = button('', () => openRequest(r, id, false, entry.envId ?? ''));
         const text = container('item-title', el('span', r.name));
         if (type === 'history') {
           text.append(el('small', entry.status + '  ·  ' + entry.time), el('small', entry.destination));
@@ -363,7 +369,7 @@
       if (history.length) list.append(button('기록 지우기', () => { history.length = 0; sidebar(); }));
       else list.append(el('p', '전송한 요청이 이 창에만 최대 30개 남습니다.', 'empty-text'));
     } else {
-      section('바로 쓰는 예제', examples, 'example');
+      if (!browser) section('바로 쓰는 예제', examples, 'example');
       const groups = new Map();
       for (const item of requests()) {
         const name = item.request.group;
@@ -377,7 +383,8 @@
         } catch { /* The editor also works when persistent storage is blocked. */ }
       }
     }
-    if (!list.children.length) list.append(el('p', '일치하는 요청이 없습니다.', 'empty-text'));
+    if (!list.children.length) list.append(el('p', browser && !filter
+      ? '자주 쓰는 API를 저장하면 여기에서 다시 열 수 있습니다.' : '일치하는 요청이 없습니다.', 'empty-text'));
   }
   $('search').oninput = sidebar;
   $('collections').onclick = () => { showingHistory = false; sidebar(); };
@@ -392,12 +399,21 @@
     selector.value = currentEnv;
   }
   function switchEnv(id) {
+    if (browser && currentEnv !== id) {
+      tab.envId = id;
+      if (tab.source) {
+        tab.dirty = true;
+        renderTabs();
+      }
+    }
     currentEnv = id;
     renderEnvs();
     for (const t of tabs) {
+      if (browser && t !== tab && t.envId !== id) continue;
       if (t.job) t.job.edited = true;
       if (t.response) t.edited = true;
     }
+    if (browser) badges();
     renderResponse();
   }
   async function access() {
@@ -470,10 +486,17 @@
     const group = input('컬렉션 이름', t.request.group);
     group.maxLength = 100;
     const { field, box } = saveBox(true, permanent);
+    const activeTemp = browser && temporary.environments.find(env => env.id === currentEnv);
+    const saveEnv = input('임시 환경 함께 저장', false, 'checkbox');
     const duplicate = input('사본으로 저장', false, 'checkbox');
     const details = [label('요청 이름', name), label('컬렉션', group), box];
+    if (activeTemp) {
+      const choice = label('임시 환경 ‘' + activeTemp.name + '’의 변수 값도 암호화해 저장', saveEnv);
+      field.onchange = () => { choice.hidden = !field.checked; };
+      details.push(choice);
+    }
     if (old) details.push(label('사본으로 저장', duplicate));
-    details.push(paragraph('인증 정보와 본문도 요청에 포함됩니다. 환경 변수는 참조 이름만 저장합니다. 체크를 끄면 이 창에서만 유지됩니다.'));
+    details.push(paragraph('직접 입력한 인증 정보와 본문도 저장합니다. 요청에서 사용한 변수는 선택한 환경의 값을 참조합니다. 임시 환경은 창을 닫으면 사라집니다.'));
     const accepted = await ask('요청 저장', details, '저장', () => {
       if (!name.value.trim() || !group.value.trim()) throw Error('이름과 컬렉션을 입력하세요.');
     });
@@ -483,7 +506,15 @@
     const request = M.normalize({ ...t.request, name: name.value, group: group.value });
     if (request.auth.type !== 'basic') request.auth.user = request.auth.password = '';
     if (!['key', 'bearer'].includes(request.auth.type)) request.auth.token = '';
-    await storeItems('requests', [{ id, request }], field.checked, previous);
+    const item = { id, request, envId: currentEnv };
+    if (field.checked && activeTemp && saveEnv.checked) {
+      const next = { requests: [...stored.requests.filter(e => e.id !== previous), item],
+        environments: [...stored.environments, activeTemp] };
+      await vault.write(next);
+      stored = next;
+      temporary.requests = temporary.requests.filter(e => e.id !== previous);
+      temporary.environments = temporary.environments.filter(e => e !== activeTemp);
+    } else await storeItems('requests', [item], field.checked, previous);
     t.request = structuredClone(request);
     t.source = id;
     t.dirty = false;
@@ -511,10 +542,14 @@
     const name = input('환경 이름', old?.name);
     name.placeholder = '예) 사내 QA';
     name.maxLength = 60;
-    const vars = structuredClone(old?.vars || [M.row('baseUrl'), { ...M.row('token'), secret: true }]);
+    const needed = browser ? ApiShare.activeReferences(tab.request) : [];
+    const vars = structuredClone(old?.vars || (needed.length ? [] : [M.row('baseUrl'), { ...M.row('token'), secret: true }]));
+    for (const key of needed) {
+      if (!vars.some(v => v.key === key)) vars.push({ ...M.row(key), secret: ApiShare.isSensitive(key) });
+    }
     const host = container('');
     table(host, 'env', vars, () => {});
-    const { field, box } = saveBox(permanent || false, permanent);
+    const { field, box } = saveBox(permanent || (browser && !old), permanent);
     const content = [label('환경 이름', name), paragraph('주소에는 {{baseUrl}}/orders, 인증에는 {{token}}처럼 입력하세요.'), host, box,
       paragraph('저장하지 않은 환경은 이 창에서만 사용합니다. 숨긴 값도 요청과 응답에 포함될 수 있습니다.')];
     let action = 'save';
@@ -525,7 +560,7 @@
       if (!name.value.trim()) throw Error('환경 이름을 입력하세요.');
       const names = new Set();
       for (const item of M.active(vars)) {
-        if (!/^[\w.-]+$/.test(item.key) || names.has(item.key)) throw Error('변수 이름은 중복 없이 영문, 숫자, 밑줄, 점, 하이픈으로 입력하세요.');
+        if (!/^[\w.-]{1,128}$/.test(item.key) || names.has(item.key)) throw Error('변수 이름은 중복 없이 영문, 숫자, 밑줄, 점, 하이픈으로 128자까지 입력하세요.');
         names.add(item.key);
       }
     });
@@ -533,6 +568,13 @@
     if (action === 'delete') {
       if (!await ask('환경 삭제', [paragraph(old.name + ' 환경과 변수를 삭제합니다.')], '삭제')) return;
       await storeItems('environments', [], false, id);
+      for (const t of tabs) {
+        if (t.envId === id) {
+          t.envId = '';
+          if (t.job) t.job.edited = true;
+          if (t.response) t.edited = true;
+        }
+      }
       switchEnv('');
       return;
     }
@@ -551,6 +593,30 @@
   };
 
 
+  async function acceptShare(bundle) {
+    const choice = await ApiPortable.review(bundle);
+    if (!choice || (choice.permanent && !await access())) return;
+    const envId = bundle.vars.length ? M.uid() : '';
+    const entries = bundle.items.map(request => ({ id: M.uid(), request, envId }));
+    const env = { id: envId, name: ('공유 · ' + entries[0].request.name).slice(0, 60), vars: bundle.vars };
+    const destination = choice.permanent ? stored : temporary;
+    const next = {
+      requests: [...destination.requests, ...entries],
+      environments: envId ? [...destination.environments, env] : destination.environments,
+    };
+    // Import the whole batch atomically into a fresh environment. Never substitute
+    // variables from an unrelated request already open in the recipient's browser.
+    if (choice.permanent) {
+      await vault.write(next);
+      stored = next;
+    } else Object.assign(temporary, next);
+    transport.clearApprovals();
+    showingHistory = false;
+    $('search').value = '';
+    openRequest(entries[0].request, entries[0].id, false, envId);
+    toast(entries.length + '개 요청을 ' + (choice.permanent ? '보관함에 저장했습니다.' : '이 창에 추가했습니다.'));
+  }
+
   async function importData() {
     const file = input('컬렉션 JSON 파일', '', 'file');
     file.accept = '.json,.txt';
@@ -558,33 +624,52 @@
     text.rows = 8;
     text.placeholder = "curl 'http://localhost:8080/health'";
     text.spellcheck = false;
-    text.setAttribute('aria-label', 'cURL 또는 Postman JSON');
+    text.setAttribute('aria-label', browser ? '공유 링크, cURL 또는 JSON' : 'cURL 또는 Postman JSON');
+    const { field, box } = saveBox(false, false);
+    const shareURL = browser ? location.origin + location.pathname + ApiShare.prefix : '';
+    const shared = () => browser && (text.value.trim().startsWith(shareURL) ||
+      /"format"\s*:\s*"rossi-api\/v1"/.test(text.value));
+    text.oninput = () => { box.hidden = shared(); };
+    let fileIndex = 0;
     file.onchange = async () => {
+      const index = ++fileIndex;
       const item = file.files[0];
       if (!item) return;
+      text.value = '';
       if (item.size > 2 * 1024 * 1024) {
         file.value = '';
         $('dialog-error').textContent = '2MB 이내 파일을 선택하세요.';
         return;
       }
-      text.value = await item.text();
+      try {
+        const content = await item.text();
+        if (index !== fileIndex) return;
+        text.value = content;
+        text.oninput();
+        $('dialog-error').textContent = '';
+      } catch { $('dialog-error').textContent = '파일을 읽을 수 없습니다.'; }
     };
     let result;
-    const { field, box } = saveBox(false, false);
     const accepted = await ask('요청 가져오기', [
-      paragraph('cURL 한 개 또는 Postman 컬렉션 v2.1 JSON을 붙여넣거나 파일을 여세요. 스크립트는 실행하지 않고, 서버에 요청을 보내지 않습니다.'),
-      text, file, box, paragraph('컬렉션 변수와 테스트 스크립트는 가져오지 않습니다. 인증과 환경 변수를 먼저 확인하세요. 암호화 저장을 켜면 가져온 모든 요청과 인증 정보가 보관함에 저장됩니다.'),
+      paragraph((browser ? 'ROSSI 공유 링크나 JSON, ' : '') + 'cURL 한 개 또는 Postman 컬렉션 v2.1 JSON을 붙여넣거나 파일을 여세요. 가져올 때 요청을 보내거나 스크립트를 실행하지 않습니다.'),
+      text, file, box, paragraph('Postman 변수와 테스트 스크립트는 제외됩니다. 암호화 저장을 켜면 가져온 요청과 인증 정보가 보관함에 저장됩니다.'),
     ], '가져오기', async () => {
       const source = text.value.trim();
-      if (!source || source.length > 2 * 1024 * 1024) throw Error('2MB 이내의 요청을 입력하세요.');
-      result = /^curl\s/.test(source) ? { items: [await local('curl', { text: source })], skipped: 0 } : ApiTransfer.postman(source);
+      if (!source || new TextEncoder().encode(source).length > 2 * 1024 * 1024) throw Error('2MB 이내의 요청을 입력하세요.');
+      if (browser && source.startsWith(shareURL)) result = ApiShare.fromHash(source.slice(source.indexOf('#')));
+      else if (/^curl\s/.test(source)) result = { items: [await transport.parseCurl(source)], skipped: 0 };
+      else if (browser && shared()) result = ApiShare.parse(source);
+      else result = ApiTransfer.postman(source);
     });
-    if (!accepted || (field.checked && !await access())) return;
-    const entries = result.items.map(request => ({ id: M.uid(), request: M.normalize(request) }));
+    if (!accepted) return;
+    if (result.vars) return acceptShare(result);
+    if (field.checked && !await access()) return;
+    if (browser) transport.clearApprovals();
+    const entries = result.items.map(request => ({ id: M.uid(), request: M.normalize(request), envId: '' }));
     showingHistory = false;
     $('search').value = '';
     await storeItems('requests', entries, field.checked);
-    openRequest(entries[0].request, entries[0].id);
+    openRequest(entries[0].request, entries[0].id, false, '');
     const destination = field.checked ? '암호화 보관함에 ' : '이 창에 ';
     const warning = result.items[0].notice || (result.skipped ? '지원하지 않는 요청 ' + result.skipped + '개 제외' : '');
     toast(destination + entries.length + '개를 불러왔습니다. ' + warning, !!warning);
@@ -609,19 +694,7 @@
   }
   $('export').onclick = () => previewExport(true).catch(showError);
   $('curl-copy').onclick = () => previewExport(false).catch(showError);
-  $('help').onclick = () => ask('API 검증 사용 가이드', [
-    el('h3', '1. 예제로 응답 확인하기'),
-    paragraph('왼쪽 예제에서 주문 단건 조회를 열고 전송하세요. 응답에 표시된 검증 3/3 통과를 누르면 각 항목의 기대값과 실제값이 보입니다. 없는 주문 확인은 404일 때 통과합니다.'),
-    el('h3', '2. 사내망 또는 로컬 서버 연결하기'),
-    paragraph('새 요청에서 메서드와 주소를 입력합니다. localhost는 이 도구를 실행한 기기입니다. DeX에서 PC로 연결하려면 PC의 사내 주소와 포트를 사용하세요. 사내 DNS와 VPN 접속은 이 기기에서 가능해야 합니다.'),
-    paragraph('예를 들어 localhost:8080/health는 HTTP로 보냅니다. 다른 호스트는 HTTPS가 기본이며 HTTP 서버에는 http://를 붙이세요. 사내 CA는 실행 시 --ca 파일.pem으로 추가할 수 있습니다.'),
-    el('h3', '3. 요청과 검증 작성하기'),
-    paragraph('파라미터나 헤더는 한 줄씩 작성하고, 인증에서 Bearer·Basic·API Key를 선택하세요. POST는 본문에서 JSON을 선택하고 작성합니다. 검증에서 JSON 값 일치, 경로 $.status, 기대값 PAID처럼 설정하세요. 검증만 바꾸면 다시 전송하지 않고 직전 응답에 적용합니다.'),
-    el('h3', '4. 저장하고 다른 환경에서 쓰기'),
-    paragraph('환경 변수에 baseUrl을 입력한 뒤 주소에 {{baseUrl}}/orders를 사용하세요. 인증 값은 {{token}}처럼 참조하세요. 저장 시 암호화 보관을 선택하면 같은 브라우저에서 다시 열 수 있습니다.'),
-    caution('실제 서버에 보낸 등록·수정·삭제는 취소 버튼으로 되돌릴 수 없습니다. 권한이 있는 테스트 서버와 데이터인지 확인하세요.'),
-    paragraph('전송 Ctrl + Enter  ·  저장 Ctrl + S  ·  Mac에서는 Ctrl 대신 ⌘'),
-  ], '닫기', null, true);
+  $('help').onclick = () => transport.help();
 
   const splitter = $('splitter');
   function resize(height) {
@@ -657,5 +730,19 @@
   });
 
   renderEnvs();
-  openRequest(examples[0].request, examples[0].id);
+  if (browser) {
+    transport.start();
+    $('share').hidden = false;
+    $('share').onclick = () => ApiPortable.share(tab, requests(), environments().find(e => e.id === currentEnv)).catch(showError);
+    $('quick-import').onclick = $('import').onclick;
+    $('bindings').onclick = $('quick-vars').onclick = $('environments').onclick;
+    const compact = matchMedia('(max-width:550px)');
+    const urlHint = $('url').placeholder;
+    const hint = () => { $('url').placeholder = compact.matches ? 'API 주소 입력' : urlHint; };
+    compact.addEventListener('change', hint);
+    hint();
+    openRequest();
+    if (!matchMedia('(pointer:coarse)').matches) $('url').focus();
+    ApiPortable.receive(acceptShare);
+  } else openRequest(examples[0].request, examples[0].id);
 })();

@@ -169,6 +169,68 @@ const ApiTransfer = (() => {
     }
     return parts.join(' \\\n  ');
   }
-  return { postman, collection, curl };
+  // Parse a single POSIX curl snippet as data. Never invoke a shell or load files.
+  function parseCurl(source) {
+    if (source.length > 256 * 1024 || /[\x00\x60]|\$\(/.test(source)) throw Error('셸 확장이 없는 cURL 한 개를 256KB 이내로 입력하세요.');
+    const words = [];
+    let token = '', quote = '', started = false;
+    const finish = () => {
+      if (started) words.push(token);
+      token = ''; started = false;
+    };
+    const s = source.trim().replace(/\\\r?\n/g, ' ');
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (!quote && /\s/.test(ch)) { finish(); continue; }
+      started = true;
+      if (!quote && /[;<>|&]/.test(ch)) throw Error('URL은 따옴표로 감싸고 명령 한 개만 입력하세요.');
+      if (ch === quote) { quote = ''; continue; }
+      if (!quote && (ch === '"' || ch === "'")) { quote = ch; continue; }
+      if (ch === '\\' && quote !== "'") {
+        if (++i === s.length) throw Error('명령의 끝을 확인하세요.');
+        if (quote && !/["$\\]/.test(s[i])) token += '\\';
+        token += s[i];
+      } else token += ch;
+    }
+    finish();
+    if (quote || words[0] !== 'curl') throw Error('cURL 명령과 따옴표를 확인하세요.');
+    const headers = [], parts = [];
+    let url, method, json = false, auth, notice = '';
+    for (let i = 1; i < words.length; i++) {
+      let flag = words[i], value;
+      if (['--globoff', '--silent', '-s', '-sS', '--show-error', '--compressed', '-i', '--include'].includes(flag)) continue;
+      if (['--location', '-L'].includes(flag)) { notice = '리디렉션 옵션은 제외했습니다.'; continue; }
+      if (!flag.startsWith('-')) { value = flag; flag = '--url'; }
+      else if (/^--[\w-]+=/.test(flag)) { const eq = flag.indexOf('='); value = flag.slice(eq + 1); flag = flag.slice(0, eq); }
+      else if (/^-[HXdu]./.test(flag)) { value = flag.slice(2); flag = flag.slice(0, 2); }
+      else value = words[++i];
+      if (value === undefined) throw Error('cURL 옵션의 값이 없습니다.');
+      if (flag === '--url' && !url) url = value;
+      else if (flag === '-X' || flag === '--request') method = value.toUpperCase();
+      else if (flag === '-H' || flag === '--header') {
+        const split = value.indexOf(':');
+        if (split < 1 || value.startsWith('@')) throw Error('헤더 이름과 값을 확인하세요.');
+        headers.push(M.row(value.slice(0, split).trim(), value.slice(split + 1).trim()));
+      } else if (['-u', '--user'].includes(flag) && value.includes(':')) {
+        const sep = value.indexOf(':');
+        auth = { type: 'basic', user: value.slice(0, sep), password: value.slice(sep + 1) };
+      } else if (['-d', '--data', '--data-raw', '--data-binary', '--json'].includes(flag)) {
+        if (value.startsWith('@') && flag !== '--data-raw') throw Error('파일 참조를 가져올 수 없습니다. 본문을 직접 입력하세요.');
+        parts.push(value);
+        if (flag === '--json') json = true;
+      } else throw Error('브라우저에서 지원하는 cURL 옵션과 URL 한 개만 입력하세요.');
+    }
+    if (!method) method = parts.length ? 'POST' : 'GET';
+    if (!url || !M.methods.includes(method) || (parts.length && M.noBody(method)) || headers.length > 100) {
+      throw Error('요청 URL, 메서드와 헤더 개수를 확인하세요.');
+    }
+    const type = headers.find(h => /^content-type$/i.test(h.key));
+    if (json && !headers.some(h => /^accept$/i.test(h.key))) headers.push(M.row('Accept', 'application/json'));
+    if (type && /json/i.test(type.value)) json = true;
+    if (parts.length && !json && !type) headers.push(M.row('Content-Type', 'application/x-www-form-urlencoded'));
+    return { name: 'cURL 요청', method, url, headers, auth, notice, body: parts.join('&'),
+      mode: parts.length ? (json ? 'json' : 'raw') : 'none' };
+  }
+  return { postman, collection, curl, parseCurl };
 })();
 if (typeof module !== 'undefined') module.exports = ApiTransfer;
