@@ -533,9 +533,7 @@
     }
   });
 
-  byId('example').addEventListener('click', () => {
-    const config = { ...draft.config };
-    if (!canReplace(config, '예시로 바꿀까요?')) return;
+  function exampleSteps(config) {
     let example;
     if (config.target === 'app') {
       if (config.platform === 'android') {
@@ -560,6 +558,61 @@
         { type: 'takeScreenshot' },
       ];
     }
+    return example;
+  }
+
+  // Use the selected platform and reviewed example only. Never copy a user's
+  // device ID, application identifiers, selectors, input values or URLs.
+  const ai = byId('ai-dialog'), needs = byId('ai-needs'), prompt = byId('ai-prompt');
+  const copyPrompt = byId('ai-copy'), info = byId('ai-info');
+  function sampleProject() {
+    const { tool, platform, target } = draft.config;
+    const config = defaults(tool, platform, target);
+    return { version: 1, config, steps: exampleSteps(config) };
+  }
+  function preparePrompt() {
+    const sample = sampleProject();
+    const types = actionTypes(sample.config).map(type => {
+      const fields = actions[type];
+      return type + (fields.locator ? ' + selectorType, selector' : '')
+        + (fields.value ? ' + value' : type === 'wait' ? ' + seconds' : '');
+    });
+    info.textContent = targetName(sample.config) + ' 예시 형식을 사용합니다. 현재 작업 내용은 포함하지 않습니다.';
+    copyPrompt.disabled = !needs.value.trim();
+    prompt.value = copyPrompt.disabled ? '' : [
+      '아래 요구사항을 ROSSI 시나리오 JSON으로 작성해 줘. 코드 블록과 설명 없이 JSON만 반환해.',
+      '예시의 도구와 플랫폼을 유지하고, 비밀값은 포함하지 마.',
+      '사용 가능한 동작과 필드', types.join('\n'),
+      'selectorType 허용값', Object.keys(selectorTypes(sample.config)).join(', '),
+      '구조 예시', JSON.stringify(sample, null, 2), '요구사항', needs.value.trim(),
+    ].join('\n');
+  }
+  byId('ai-draft').onclick = () => { preparePrompt(); ai.showModal(); };
+  byId('ai-close').onclick = () => ai.close();
+  needs.oninput = preparePrompt;
+  copyPrompt.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt.value);
+      info.textContent = '복사했습니다. AI에서 받은 JSON은 결과 가져오기로 여세요.';
+    } catch {
+      prompt.select();
+      info.textContent = '선택된 내용을 직접 복사하세요.';
+    }
+  };
+  function reviewResult(value) {
+    ai.close();
+    text.value = value;
+    transferNotice('JSON을 확인한 뒤 편집기로 여세요. 실행 전에 주소와 단계를 검토하세요.');
+    transfer.showModal();
+    text.focus();
+  }
+  byId('ai-sample').onclick = () => reviewResult(JSON.stringify(sampleProject(), null, 2));
+  byId('ai-result').onclick = () => reviewResult('');
+
+  byId('example').addEventListener('click', () => {
+    const config = { ...draft.config };
+    if (!canReplace(config, '예시로 바꿀까요?')) return;
+    const example = exampleSteps(config);
     activate(config, example);
     status(config.target === 'app' ? '예시 앱 정보와 선택자를 실제 앱에 맞게 변경하세요.'
       : config.tool === 'playwright' ? '예시 실행을 눌러 이 창에서 주문 조회를 시험해 보세요.' : '예시를 불러왔습니다. 단계 이름을 눌러 수정해 보세요.');

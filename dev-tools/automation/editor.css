@@ -118,6 +118,15 @@ dialog .panel-head { position:sticky; top:0; background:var(--surface); height:6
 #json-text { font:13px/1.55 var(--mono); min-height:88px; max-height:40dvh; white-space:pre-wrap; overflow-wrap:anywhere }
 #json-status { font-size:13px; min-height:1.5em }
 .json-body .buttons { margin-top:0 }
+#ai-draft { padding:0 12px; white-space:nowrap; min-height:44px }
+#ai-dialog .buttons { flex-wrap:wrap }
+#ai-dialog .buttons button { flex:auto; white-space:nowrap }
+#ai-prompt { font:13px/1.5 var(--mono); overflow-wrap:anywhere }
+@media (max-width:850px) {
+  .intro .title { gap:8px }
+  .intro .title h1 { font-size:23px }
+  #ai-draft { padding-inline:8px }
+}
 
 @media (max-width:960px) {
   .tools button { padding:0 12px }

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'">
-  <title>자동화 작성 도구 · ROSSI TOOLS</title>
+  <title>AI 자동화 작성 · ROSSI TOOLS</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="assets/editor.css">
   <script defer src="assets/scenario.js"></script>
@@ -34,9 +34,9 @@
     <main>
       <div class="intro">
         <div class="title">
-          <svg class="logo" aria-hidden="true" viewBox="0 0 32 32"><path d="M12 8h12v5M20 24H8v-5M5 5h6v6H5zM21 21h6v6h-6zM5 16l3-3 3 3m10 0 3 3 3-3"/></svg>
+          <button id="ai-draft" class="accent" aria-haspopup="dialog">AI 초안</button>
           <div>
-            <h1>자동화 작성 도구</h1>
+            <h1>AI 자동화 작성</h1>
             <p id="intro">화면에서 대상을 고르고 테스트 단계를 만드세요.</p>
           </div>
         </div>
@@ -183,6 +183,24 @@
       <div id="demo-card" inert></div>
       <ol id="demo-steps"></ol>
       <p id="demo-result" role="status"></p>
+    </div>
+  </dialog>
+
+  <dialog id="ai-dialog" aria-labelledby="ai-title">
+    <div class="panel-head">
+      <h2 id="ai-title">AI 시나리오 초안</h2>
+      <button id="ai-close">닫기</button>
+    </div>
+    <div class="json-body">
+      <p class="hint">프롬프트를 복사해 원하는 AI에 입력하고, 받은 JSON을 다음 화면에 붙여넣으세요. 자동 전송은 없습니다. 사내 주소와 비밀값은 예시로 바꿔 주세요.</p>
+      <label>테스트할 내용<textarea id="ai-needs" rows="3" maxlength="6000" autofocus autocomplete="off" spellcheck="false" placeholder="예) 주문 번호를 입력하고 조회를 누르면 조회 완료 문구가 보여야 해."></textarea></label>
+      <label>전달할 프롬프트<textarea id="ai-prompt" rows="6" readonly spellcheck="false"></textarea></label>
+      <p class="hint" id="ai-info" role="status"></p>
+      <div class="buttons">
+        <button id="ai-copy">프롬프트 복사</button>
+        <button id="ai-sample">예시 JSON</button>
+        <button id="ai-result" class="accent">결과 가져오기</button>
+      </div>
     </div>
   </dialog>
 
