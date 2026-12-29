@@ -50,6 +50,9 @@ h1 { color:#fff; margin:0; font-size:16px; border-left:1px solid #49605e; paddin
 .tools button { padding:0 9px }
 .tools form { display:flex }
 .top button:hover:enabled,aside button:hover:enabled { color:white; background:#ffffff12 }
+#ai-draft { color:var(--lime); border:1px solid #638453; padding:0 11px; min-height:32px; white-space:nowrap }
+@media (max-width:960px) { .top .wordmark { display:none } }
+@media (max-width:550px) { #ai-draft { font-size:13px; padding:0 7px } }
 #menu,#shade { display:none }
 .workspace { height:calc(100dvh - 56px); display:grid; grid-template-columns:248px minmax(0,1fr); overflow:hidden }
 aside { display:flex; flex-direction:column; gap:12px; background:var(--rail); color:var(--navText); min-height:0; padding-top:18px }

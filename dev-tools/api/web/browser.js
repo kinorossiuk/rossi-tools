@@ -28,7 +28,7 @@ const ApiBrowser = (() => {
       }
     }
     if (typeof BroadcastChannel === 'function') {
-      const channel = new BroadcastChannel('rossi-api-cbt');
+      const channel = new BroadcastChannel('rossi-ai-api-cbt');
       channel.onmessage = e => { if (e.data === 'logout') leave(); };
     }
     document.addEventListener('visibilitychange', refresh);

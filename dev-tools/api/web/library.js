@@ -1,7 +1,7 @@
 /* Only an explicitly saved collection and environments go into local storage. */
 const ApiLibrary = (() => {
   'use strict';
-  const slot = 'rossi.api.library.v1';
+  const slot = 'rossi.ai-api.library.v1';
   const minLength = 8, maxLength = 128;
   const passwordRange = minLength + '~' + maxLength + '자';
   const changed = '다른 창에서 보관함이 변경되었습니다. 다시 열어 확인하세요.';

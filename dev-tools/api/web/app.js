@@ -631,11 +631,12 @@
     toast(entries.length + '개 요청을 ' + (choice.permanent ? '보관함에 저장했습니다.' : '이 창에 추가했습니다.'));
   }
 
-  async function importData() {
+  async function importData(initial = '') {
     const file = input('컬렉션 JSON 파일', '', 'file');
     file.accept = '.json,.txt';
     const text = el('textarea');
     text.rows = 8;
+    text.value = initial;
     text.placeholder = "curl 'http://localhost:8080/health'";
     text.spellcheck = false;
     text.setAttribute('aria-label', browser ? '공유 링크, cURL 또는 JSON' : 'cURL 또는 Postman JSON');
@@ -689,6 +690,49 @@
     toast(destination + entries.length + '개를 불러왔습니다. ' + warning, !!warning);
   }
   $('import').onclick = () => importData().catch(showError);
+  if (browser) {
+    // Only explicitly entered requirements go into the prompt. Never read the
+    // active request, history, response, headers, vault or environment here.
+    const example = JSON.stringify({
+      info: { name: '주문 API' },
+      item: [{ name: '주문 조회', request: { method: 'GET', url: 'https://example.test/orders/{{orderId}}' } }],
+    }, null, 2);
+    const needs = el('textarea');
+    needs.id = 'ai-needs';
+    needs.rows = 3;
+    needs.maxLength = 6000;
+    needs.placeholder = '예) 주문 번호를 변수로 받아 GET /orders/{id}를 호출하고 싶어.';
+    needs.spellcheck = false;
+    const prompt = el('textarea');
+    prompt.id = 'ai-prompt';
+    prompt.rows = 5;
+    prompt.readOnly = true;
+    const copy = button('프롬프트 복사', async () => {
+      try { await ApiUI.copy(prompt.value); copy.textContent = '복사 완료'; }
+      catch (error) { prompt.select(); $('dialog-error').textContent = error.message; }
+    }, 'secondary');
+    needs.oninput = () => {
+      copy.textContent = '프롬프트 복사';
+      copy.disabled = !needs.value.trim();
+      prompt.value = copy.disabled ? '' : [
+        '아래 요구사항을 Postman 컬렉션 v2.1 JSON으로 작성해 줘. 설명이나 코드 블록 없이 JSON만 반환해.',
+        '스크립트와 비밀값은 제외하고 변수는 {{name}} 형식으로 작성해. URL은 문자열로 작성해.',
+        '구조 예시', example, '요구사항', needs.value.trim(),
+      ].join('\n');
+    };
+    $('ai-draft').hidden = false;
+    $('ai-draft').onclick = async () => {
+      needs.oninput();
+      const sample = input('예시 JSON으로 가져오기 연습', false, 'checkbox');
+      const next = await ask('AI 요청 초안', [
+        paragraph('프롬프트를 복사해 원하는 AI에 입력한 뒤, 받은 JSON을 다음 화면에 붙여넣으세요.'),
+        caution('AI에 자동 전송하지 않습니다. 회사 내부 주소와 인증 정보는 변수로 바꿔 주세요.'),
+        label('요청할 내용', needs), label('전달할 프롬프트', prompt), copy,
+        label('예시 JSON으로 가져오기 연습', sample),
+      ], '결과 가져오기');
+      if (next) importData(sample.checked ? example : '').catch(showError);
+    };
+  }
   const exportWarning = '환경 변수 값은 넣지 않습니다. 인증 정보와 일반적인 비밀 필드는 가리지만 URL, 본문, 사용자 정의 필드에 민감한 정보가 남을 수 있습니다. 내용을 반드시 확인하세요.';
   async function previewExport(collection) {
     const text = el('textarea');
