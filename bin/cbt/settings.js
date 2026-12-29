@@ -62,7 +62,8 @@ const RossiCBT = (() => {
     const hint = field('host-hint');
     hint.hidden = supported && !remote;
     hint.textContent = !supported ? 'DeX에서 실행하려면 브라우저를 Chromium으로 바꾸세요.'
-      : remote ? (target === 'ios' ? 'Mac의' : '별도 컴퓨터의') + ' Appium 서버에 연결해야 합니다.' : '';
+      : remote && target === 'android' ? '화면은 이 휴대폰에서 고를 수 있습니다. 내려받은 코드를 실행할 때는 별도 Appium 서버가 필요합니다.'
+      : remote ? '기본 iOS 실행 가이드는 Mac의 Appium 서버를 사용합니다. 화면을 가져오는 방법은 기기 화면에서 선택을 확인하세요.' : '';
   }
 
   function installer({ os, target, supported }) {

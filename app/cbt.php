@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const ROSSI_CBT_EDITOR = '965ded9f10cf48cc13a07b693384a9bf3e927b48e02888cb1c0bb4d6c1e3c1ed';
+const ROSSI_CBT_EDITOR = '0275587f8db5578e0292202c91340896ea7d982268c1a0678f8ff66e41474527';
 const ROSSI_CBT_PATH = '/cbt/automation/';
 const ROSSI_CBT_API_PAGE = '05cb42a8497d521b9c3a1800103f00ddaacf094d8a7546d310332729025c352e';
 const ROSSI_CBT_SECONDS = 24 * 60 * 60;
@@ -184,6 +184,9 @@ function rossi_cbt(): void
             // The verified private page sends requests from the browser directly.
             header($policy . "'self' https: http:");
             header('X-Rossi-Workspace: api');
+        } else {
+            // Only the signed-in editor may reach its user-started local reader.
+            header($policy . "http://127.0.0.1:8914/rossi-screen/v1");
         }
         echo strtr($html, ['@@NONCE@@' => $nonce, '@@CSRF@@' => $csrf, '@@TTL@@' => (string) $ttl]);
         return;

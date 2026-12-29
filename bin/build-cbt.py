@@ -1,11 +1,14 @@
 """Build only the reviewed browser editor. Never execute scripts from a feature branch."""
+import base64
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
 import subprocess
+import zipfile
 
-SOURCE = "7ebab1b3b911bfeeec7078c0865a9361a6e9cf71"
+SOURCE = "4e940af80c3239b2a0350ebda6321f8bfb645d9a"
 SCRIPTS = ("scenario.js", "demo.js", "ios-targets.js", "android-targets.js",
            "screen.js", "editor.js")
 CBT = Path(__file__).parent / "cbt"
@@ -35,6 +38,8 @@ def section(text, start, stop, replacement):
 
 
 def cbt_page(page):
+    page = once(page, '<noscript>', source("picker.html") + '<noscript>')
+    page = section(page, '<div id="online-guide">', '<h3>시나리오 작성</h3>', source("picker-guide.html"))
     # The source button lives inside the empty list and disappears after step one.
     start = '<button id="example">예시로 시작</button>'
     run = '<button id="try-demo" hidden aria-haspopup="dialog" title="이 브라우저에서 내장 주문 조회 단계를 시험합니다">예시 실행</button>'
@@ -86,20 +91,45 @@ def cbt_scripts(editor):
     return [once(fragment("settings.js"), "/* INSTALLERS */ null", encoded), editor]
 
 
+def screen_picker():
+    # No user input or build-machine metadata in the private downloads. Keep the
+    # bytes reproducible across Python/zlib versions for editor digest checks.
+    reader = source("connector/bridge.py")
+    dex = once(source("connector/dex.sh"), "# ROSSI_READER\n", reader)
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as package:
+        def add(name, text):
+            info = zipfile.ZipInfo("Rossi-Screen/" + name)
+            info.create_system = 3
+            info.external_attr = (0o100755 if name.endswith(".command") else 0o100644) << 16
+            package.writestr(info, text.encode("utf-8"))
+
+        add("bridge.py", reader)
+        add("web-targets.js", source("web-targets.js"))
+        mac, win = source("connector/macos.command"), source("connector/windows.cmd")
+        for name in ("Android", "iOS", "Chromium", "Firefox", "WebKit"):
+            add("macOS/" + name + ".command", once(mac, "@TARGET@", name.lower()))
+            add("Windows/" + name + ".cmd", once(win, "@TARGET@", name.lower()).replace("\n", "\r\n"))
+    files = dict(dex=base64.b64encode(dex.encode()).decode(),
+                 desktop=base64.b64encode(output.getvalue()).decode())
+    return once(source("picker.js"), "/* READERS */ null", json.dumps(files))
+
+
 def build():
     page = cbt_page(source("editor.html"))
     page = page.replace('data-mode="preview"', 'data-mode="offline"')
     # The authenticated response sets a stricter CSP with fresh per-request nonces.
     page = re.sub(r'  <meta http-equiv="Content-Security-Policy".*?>\n', "", page)
     page = page.replace('<link rel="stylesheet" href="assets/editor.css">',
-                        '<style nonce="@@NONCE@@">' + source("editor.css") + '\n' + fragment("settings.css") + '</style>')
+                        '<style nonce="@@NONCE@@">' + source("editor.css") + '\n' + fragment("settings.css")
+                        + '\n' + source("picker.css") + '</style>')
     if tuple(re.findall(r'<script defer src="assets/([\w.-]+)"></script>', page)) != SCRIPTS:
         raise ValueError("Review the editor script list before changing the source revision")
     page = re.sub(r'  <script defer src="assets/[\w.-]+"></script>\n', "", page)
     page = page.replace('action="logout"><button>로그아웃</button>',
                         'action="/cbt/automation/"><input type="hidden" name="action" value="logout">'
                         '<input type="hidden" name="csrf" value="@@CSRF@@"><button>CBT 종료</button>')
-    scripts = [source(name) for name in SCRIPTS[:-1]] + cbt_scripts(source("editor.js"))
+    scripts = [source(name) for name in SCRIPTS[:-1]] + [screen_picker()] + cbt_scripts(source("editor.js"))
     scripts[0] = once(scripts[0], "|| url.username || url.password)",
                       "|| url.username || url.password || (key === 'url' && !RossiCBT.validStart(config[key])))")
     scripts.append(Path("bin/cbt-session.js").read_text(encoding="utf-8"))

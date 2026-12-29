@@ -138,6 +138,11 @@ rate limits, session isolation, expiry, logout, credential rotation and editor
 integrity. They check the inlined JavaScript and shell syntax. Browser tests
 cover URL pasting and protocol changes, per-target drafts, JSON round trips,
 the three-step demo, guide layouts and cross-tab logout. They compare downloaded
-installers with the reviewed templates, including Windows line endings. Running
+installers with the reviewed templates, including Windows line endings. The
+picker tests intercept the fixed loopback route with synthetic Android, iOS
+and web data. They check that pairing is explicit, that switching targets keeps
+drafts separate and that the private page only permits the local reader URL.
+Use `python3 -IB dev-tools/automation/tests/bridge.py -b` on the automation
+branch to exercise the reader with a temporary port and simulated devices. Running
 the downloaded installers on actual hosts is a separate test. Deployment tests
 use a local SFTP fixture, including failure and rollback cases.

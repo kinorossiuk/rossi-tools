@@ -1,8 +1,10 @@
 """Local HTTP integration. Only synthetic credentials and a temporary data directory."""
+import base64
 import hashlib
 import hmac
 import http.client
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -13,6 +15,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import zipfile
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -93,6 +96,26 @@ class EditorBuildTests(unittest.TestCase):
             subprocess.run(["bash", "-n", "bin/cbt/setup/" + filename], check=True)
         # cmd.exe reads the downloaded batch file using the local code page.
         Path("bin/cbt/setup/windows.cmd").read_text(encoding="ascii")
+
+    def test_private_screen_readers(self):
+        page = Path("tmp/cbt-editor.html").read_text(encoding="utf-8")
+        downloads = json.loads(re.search(r"const downloads = (\{.*?\});", page)[1])
+        dex = base64.b64decode(downloads["dex"], validate=True)
+        subprocess.run(["bash", "-n"], input=dex, check=True)
+        self.assertIn(b"adb pair", dex)
+        self.assertNotIn(b"nodejs", dex)
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(downloads["desktop"], validate=True))) as archive:
+            self.assertEqual(len(archive.namelist()), 12)
+            reader = archive.read("Rossi-Screen/bridge.py")
+            compile(reader, "bridge.py", "exec")
+            self.assertIn(reader, dex)
+            self.assertIn(b"function inspect", archive.read("Rossi-Screen/web-targets.js"))
+            for target in ("Android", "iOS", "Chromium", "Firefox", "WebKit"):
+                mac = archive.read("Rossi-Screen/macOS/" + target + ".command")
+                win = archive.read("Rossi-Screen/Windows/" + target + ".cmd").decode("ascii")
+                subprocess.run(["bash", "-n"], input=mac, check=True)
+                self.assertIn("target='" + target.lower() + "'", mac.decode())
+                self.assertIn('set "TARGET=' + target.lower() + '"\r\n', win)
 
 
 class CbtTests(unittest.TestCase):
@@ -190,6 +213,9 @@ class CbtTests(unittest.TestCase):
         self.assertIn("로그인 후 24시간".encode(), page)
         self.assertNotIn(b'id="composer"', page)
         self.assertNotIn(b'id="setup-download"', page)
+        self.assertNotIn(b'id="pick-device"', page)
+        self.assertNotIn(b"Rossi-Screen", page)
+        self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])
         self.assertNotIn(b'winget install', page)
         self.assertNotIn(self.key.encode(), page)
         self.assertNotIn(b"@@", page)
@@ -213,9 +239,13 @@ class CbtTests(unittest.TestCase):
         self.assertIn(b'id="composer"', page)
         self.assertIn(b'id="url-protocol"', page)
         self.assertIn(b'id="setup-download"', page)
+        self.assertIn(b'id="pick-device"', page)
+        self.assertIn(b'id="pick-web"', page)
         self.assertNotIn(b"@@", page)
         self.assertNotIn(self.key.encode(), page)
-        self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])
+        self.assertEqual(headers["Content-Security-Policy"].split("connect-src ")[1],
+                         "http://127.0.0.1:8914/rossi-screen/v1")
+        access.check_automation_editor(page, headers)
         return active, access.csrf(page)
 
     def api(self, *args, **kwargs):

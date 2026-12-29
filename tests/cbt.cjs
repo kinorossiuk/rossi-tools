@@ -567,7 +567,175 @@ async function testApiEditor(t, engine) {
   assert.deepEqual(errors, []);
 }
 
+// Intercept the reader before it can reach a user's devices. The PHP page,
+// login, CSP and downloaded files are real. Only device and browser data are synthetic.
+async function checkPicker(t, engine) {
+  const url = await serve(t);
+  const browser = await playwright[engine].launch(engine === 'chromium' && process.env.CHROME_BIN
+    ? {executablePath:process.env.CHROME_BIN} : {});
+  t.after(() => browser.close());
+  const ctx = await browser.newContext({viewport:{width:1280,height:632}, locale:'ko-KR'});
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(9000);
+  const errors = [], calls = [];
+  const pin = String(randomBytes(4).readUInt32BE() % 100000000).padStart(8, '0');
+  const token = randomBytes(32).toString('hex');
+  const session = randomBytes(10).toString('hex');
+  const serial = '127.0.0.1:40000';
+  let target, image;
+  page.on('pageerror', e => errors.push(e.name));
+  await ctx.route('**/*', async route => {
+    const req = route.request();
+    if (req.url() === 'http://127.0.0.1:8914/rossi-screen/v1') {
+      const headers = { 'Access-Control-Allow-Origin': new URL(url).origin,
+        'Access-Control-Allow-Methods':'POST', 'Access-Control-Allow-Headers':'Content-Type, X-Rossi-Screen' };
+      if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
+      const body = req.postDataJSON();
+      const op = body.op;
+      const fields = await req.allHeaders();
+      if (req.method() !== 'POST' || fields.cookie || fields.referer ||
+          fields['x-rossi-screen'] !== (op === 'pair' ? pin : token)) errors.push('reader isolation');
+      calls.push(op);
+      if (op === 'pair') target = body.target;
+      if (op === 'ios' && body.session !== session) errors.push('iOS session');
+      if (op === 'android' && body.serial !== (target === 'dex' ? serial : 'usb-device')) errors.push('device');
+      const replies = {
+        pair: {token}, stop: {stopped:true}, open: {opened:true},
+        devices: {devices:[{label:'Android',serial:target === 'dex' ? serial : 'usb-device'}]},
+        android: {appPackage:'com.example', appActivity:'.Home', image:image.png,
+          xml:'<hierarchy><node package="com.example" text="확인" clickable="true" resource-id="com.example:id/ok" bounds="[60,100][540,180]"/>' +
+              '<node package="com.example" password="true" text="private" bounds="[60,210][540,260]"/></hierarchy>'},
+        ios: {image:image.png, xml:'<AppiumAUT><XCUIElementTypeApplication x="0" y="0" width="300" height="480">' +
+              '<XCUIElementTypeButton name="Search" x="30" y="50" width="240" height="40"/></XCUIElementTypeApplication></AppiumAUT>'},
+        web: {image:image.jpg, items:[{title:'제출',testId:'send',css:'#send',x:60,y:100,w:480,h:80,text:'제출',kind:'click'}]},
+      };
+      if (!Object.hasOwn(replies, op)) errors.push('unexpected operation');
+      return route.fulfill({headers, json:replies[op]});
+    }
+    if (new URL(req.url()).origin !== new URL(url).origin) {
+      errors.push('other network');
+      return route.abort();
+    }
+    if (image) errors.push('outbound request after login');
+    return route.continue();
+  });
+  await page.goto(url);
+  await page.waitForSelector('#cbt-login button:enabled');
+  assert.equal(await page.locator('#pick-device').count(), 0);
+  await page.fill('#password',password);
+  await page.click('#cbt-login button');
+  await page.waitForSelector('#pick-device');
+  image = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 600; canvas.height = 960;
+    const pen = canvas.getContext('2d');
+    pen.fillStyle = 'white'; pen.fillRect(0,0,600,960);
+    pen.fillStyle = 'royalblue'; pen.fillRect(60,100,480,80);
+    return {png:canvas.toDataURL().split(',')[1],jpg:canvas.toDataURL('image/jpeg').split(',')[1]};
+  });
+  await page.selectOption('#host','dex');
+  await page.fill('#start-url','work.test');
+  await page.fill('#selector','#draft');
+  await page.click('#settings-toggle');
+  assert.equal(await page.isVisible('#pick-web'),false);
+  await page.click('#pick-device');
+  await page.click('#pick-go');
+  assert.match(await page.textContent('#pick-status'),/8자리/);
+  assert.match(await page.textContent('#pick-command'),/Rossi-Screen-DeX.sh/);
+  const download = async name => {
+    const [file] = await Promise.all([page.waitForEvent('download'),page.click('#pick-download')]);
+    assert.equal(file.suggestedFilename(),name);
+    assert.ok(fs.statSync(await file.path()).size > 10000);
+  };
+  await download('Rossi-Screen-DeX.sh');
+  await page.selectOption('#pick-platform','ios');
+  assert.equal(await page.isVisible('#pick-go'),false);
+  assert.equal(await page.isVisible('#pick-files'),true);
+  await page.keyboard.press('Escape');
+  // A hidden settings panel can be expanded without losing the current work draft.
+  await page.click('#settings-toggle');
+  await page.selectOption('#host','win');
+  await page.click('#example');
+  await page.click('#pick-web');
+  assert.equal(await page.inputValue('#pick-url'),'https://work.test');
+  await download('Rossi-Screen.zip');
+  await page.fill('#pick-url','file:///test');
+  await page.click('#pick-go');
+  assert.match(await page.textContent('#pick-status'),/URL/);
+  await page.click('#pick-close');
+  await page.click('#example');
+  for (const w of [320,360,740,1024,1280]) {
+    await page.setViewportSize({width:w,height:632});
+    await page.evaluate(()=>window.scrollTo(0,0));
+    for (const id of ['#pick-device','#pick-web']) {
+      const box = await page.locator(id).boundingBox();
+      assert.ok(box && box.y >= 0 && box.y + box.height <= 632);
+    }
+    await page.click('#pick-device');
+    await page.locator('#pick-help summary').click();
+    assert.ok(await page.evaluate(() => {
+      const dialog=document.getElementById('pick');
+      return dialog.scrollWidth <= dialog.clientWidth;
+    }));
+    await page.click('#pick-close');
+  }
+  assert.deepEqual(calls,[]);
+  for (const [os,kind] of [['dex','android'],['win','android'],['mac','ios'],['win','webkit']]) {
+    const web=kind==='webkit';
+    await page.selectOption('#host',os);
+    await page.click(web?'#pick-web':'#pick-device');
+    await page.selectOption(web?'#pick-browser':'#pick-platform',kind);
+    if (web) await page.fill('#pick-url','test.example/page');
+    await page.fill('#pick-code',pin);
+    await page.click('#pick-go');
+    await page.waitForSelector('#screen');
+    assert.equal(await page.isVisible('#screen-delay'),os==='dex');
+    if (os==='dex') {
+      await page.waitForSelector('#screen-connect:enabled');
+      await page.check('#screen-defer');
+      await page.click('#screen-connect');
+      assert.match(await page.textContent('#screen-message'),/초 뒤/);
+      await page.click('#screen-close');
+      await page.click('#pick-device');
+      assert.equal(await page.isVisible('#pick-pair'),false);
+      await page.click('#pick-go');
+      await page.waitForSelector('#screen-connect:enabled');
+      assert.equal(await page.isChecked('#screen-defer'),false);
+    }
+    if (kind==='ios') {
+      await page.fill('#screen-session',session);
+      await page.click('#screen-attach');
+    } else if (!web) {
+      await page.click('#screen-connect');
+    }
+    await page.waitForSelector('#screen-stage');
+    const button = page.locator('#screen-targets button');
+    assert.equal(await button.count(),1);
+    await button.click();
+    assert.equal(await page.inputValue('#screen-action'),web?'click':'tapOn');
+    await page.click('#screen-add');
+    assert.match(await page.textContent('#screen-status'),/추가했습니다/);
+    await page.click('#screen-close');
+    if (kind==='android') {
+      assert.equal(await page.inputValue('[name=appPackage]'),'com.example');
+      assert.equal(await page.inputValue('[name=udid]'),os==='dex'?'':'usb-device');
+    }
+    if (kind==='ios') await page.fill('[name=bundleId]','com.example.shop');
+    if (web) assert.equal(await page.inputValue('#selector'),'#draft');
+    const code=await page.textContent('#code');
+    assert.ok(code.includes(web?'getByTestId("send")':kind==='ios'?'Search':'com.example:id/ok'));
+    assert.ok(![session,pin,token,serial,'private'].some(value=>code.includes(value)));
+    await page.click('#pick-stop');
+    await page.waitForSelector('#pick-stop',{state:'hidden'});
+  }
+  assert.deepEqual(calls,['pair','devices','devices','android','stop','pair','devices','android','stop',
+    'pair','ios','stop','pair','open','web','stop']);
+  assert.deepEqual(errors,[]);
+}
+
 for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
+  test(engine + ' CBT screen picker, paired requests, draft isolation and device steps', {timeout:80000},
+    t => checkPicker(t,engine));
   test(engine + ' API CBT browser requests, vault, link, JSON and logout', {timeout:100000}, t => testApiEditor(t, engine));
 
   test(engine + ' CBT password, URL, OS installers, demo, export and logout', {timeout:110000}, async t => {

@@ -108,6 +108,21 @@ def check_api_editor(editor, headers):
     require(editor == expected, "API CBT 웹 편집기 대조 실패")
 
 
+def check_automation_editor(editor, headers):
+    nonce = re.search(rb'<style nonce="([a-f0-9]{32})">', editor)
+    ttl = re.search(rb"const deadline = Date\.now\(\) \+ Number\('([0-9]{1,5})'\) \* 1000;", editor)
+    policy = headers.get("Content-Security-Policy", "")
+    require(nonce and ttl and 0 < int(ttl[1]) <= 86400 and headers.get("X-Rossi-Workspace") is None
+            and policy.split("connect-src ")[1:] == ["http://127.0.0.1:8914/rossi-screen/v1"]
+            and "frame-ancestors 'none'" in policy and f"script-src 'nonce-{nonce[1].decode()}'" in policy
+            and headers.get("Referrer-Policy") == "no-referrer" and headers.get_content_type() == "text/html"
+            and not headers.get("Content-Disposition") and b'id="pick-device"' in editor and b'id="pick-web"' in editor,
+            "자동화 CBT 화면 또는 로컬 연결 정책 확인 실패")
+    expected = Path("tmp/cbt-editor.html").read_bytes()
+    expected = expected.replace(b"@@NONCE@@", nonce[1]).replace(b"@@TTL@@", ttl[1]).replace(b"@@CSRF@@", csrf(editor).encode())
+    require(editor == expected, "자동화 CBT 편집기 대조 실패")
+
+
 def verify(salt, credential, wait):
     for _ in range(30 if wait else 1):
         status, headers, page = request("GET")
@@ -138,6 +153,9 @@ def verify(salt, credential, wait):
             require(status == 200 and headers.get("X-Rossi-Workspace") == "api" and not data
                     and "no-store" in headers.get("Cache-Control", ""), "API CBT 세션 확인 실패")
             print("API CBT 인증 후 웹 편집기 전체 일치, 세션 확인 성공", flush=True)
+        else:
+            check_automation_editor(editor, headers)
+            print("자동화 CBT 인증 후 편집기 전체 일치, 화면 선택 및 로컬 연결 정책 확인 성공", flush=True)
     finally:
         status, _, _ = request("POST", {"action": "logout", "csrf": csrf(editor)}, active)
         require(status == 303, "CBT 종료 실패")
