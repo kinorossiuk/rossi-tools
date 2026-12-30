@@ -92,6 +92,7 @@ async function run() {
     if (m.type() === 'error' && /Content Security Policy|Refused to/i.test(m.text()) && !/deny.example.test/.test(m.text())) errors.push(m.text());
   });
   const grid = page.locator('.split-board:visible');
+  const visiblePanes = () => grid.locator('.split-pane:visible').count();
   const pane = i => grid.locator('[data-slot="' + i + '"]');
   const frame = i => pane(i).frameLocator('iframe');
   const checkWindowCard = async i => {
@@ -236,15 +237,60 @@ async function run() {
   const latest = await checkPopup(restoringBuild, 'cbt.example.test');
   assert.equal(latest.url(), nextUrl);
   const backIn = i => pane(i).getByRole('button', { name: '이 창에서 뒤로 가기' });
+  const backWarning = page.getByRole('alertdialog', { name: '이전 페이지로 돌아갈까요?' });
+  const confirmBack = async i => {
+    await backIn(i).click();
+    await backWarning.getByRole('button', { name: '뒤로 가기' }).click();
+    await backWarning.waitFor({ state: 'hidden' });
+  };
   assert.equal(await backIn(0).count(), 0, 'no popup controls on an embedded tool');
   await frame(0).locator('#json-input').fill('옆 칸에서 작성 중');
   await latest.locator('#detail').click();
   await latest.waitForURL('**/detail/42');
   await latest.locator('#edit').click();
   await latest.waitForURL('**/edit/42');
-  const beforeBack = await stored();
+  await latest.locator('#query').fill('저장 전 초안');
   await page.bringToFront();
+  // The bottom-right Back button can sit directly under the confirmation.
+  await count(4);
+  await pane(1).locator('.pane-pick').dragTo(pane(3).locator('.pane-empty'));
+  await backIn(3).dblclick();
+  assert.equal(await backWarning.isVisible(), true, 'double-click must not confirm Back');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'back-cancel');
+  await page.keyboard.press('Enter');
+  await backWarning.waitFor({ state: 'hidden' });
+  assert.equal(await latest.locator('#query').inputValue(), '저장 전 초안');
+  await pane(3).locator('.pane-pick').dragTo(pane(1).locator('.pane-empty'));
+  await count(2);
+  const beforeBack = await stored();
   await shot('window-back');
+  await backIn(1).click();
+  await backWarning.waitFor();
+  assert.equal(await backWarning.locator('#back-target').textContent(), '2번 칸 · cbt.example.test');
+  assert.match(await backWarning.textContent(), /저장하지 않은 내용이 사라질 수 있습니다/);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'back-cancel');
+  await shot('back-warning');
+  for (const [width, height] of [[320, 568], [640, 320]]) {
+    await page.setViewportSize({ width, height });
+    assert.ok(await backWarning.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+    await shot('back-warning-' + width);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await backWarning.getByRole('button', { name: '취소' }).click();
+  await pane(1).locator('.pane-zoom').click();
+  for (const key of ['Escape', 'Enter']) {
+    await backIn(1).press('Enter');
+    await backWarning.waitFor();
+    await page.keyboard.press(key);
+    await backWarning.waitFor({ state: 'hidden' });
+    assert.equal(await visiblePanes(), 1, 'dismissing Back keeps the pane zoomed');
+    assert.equal(new URL(latest.url()).pathname, '/edit/42');
+    assert.equal(await latest.locator('#query').inputValue(), '저장 전 초안');
+  }
+  await pane(1).locator('.pane-zoom').click();
+  assert.equal(await frame(0).locator('#json-input').inputValue(), '옆 칸에서 작성 중');
+  assert.deepEqual(await stored(), beforeBack);
+  assert.equal(context.pages().length, 2);
   if (engine === 'chromium') {
     await latest.locator('#query').click();
     await latest.locator('#query').fill('이동 취소');
@@ -256,14 +302,14 @@ async function run() {
       assert.equal(dialog.type(), 'beforeunload');
       await dialog.dismiss();
     });
-    await Promise.all([dismiss, backIn(1).click()]);
+    await Promise.all([dismiss, confirmBack(1)]);
     await latest.evaluate(() => { window.onbeforeunload = null; });
     assert.equal(new URL(latest.url()).pathname, '/edit/42');
     assert.equal(await latest.locator('#query').inputValue(), '이동 취소');
     await page.bringToFront();
   }
   for (const expected of ['**/detail/42', nextUrl]) {
-    await backIn(1).click();
+    await confirmBack(1);
     await latest.waitForURL(expected);
     await page.bringToFront();
     assert.equal(page.url(), split);
@@ -271,7 +317,7 @@ async function run() {
     assert.deepEqual(await stored(), beforeBack);
     assert.equal(context.pages().length, 2);
   }
-  await backIn(1).click();
+  await confirmBack(1);
   await pane(1).getByText('이 창에 이전 페이지가 없습니다.').waitFor();
   await latest.waitForURL(nextUrl);
   await latest.locator('#query').waitFor();
@@ -281,11 +327,14 @@ async function run() {
   await latest.waitForURL(nextUrl);
   await page.bringToFront();
   assert.equal(context.pages().length, 2);
+  await backIn(1).click();
   await latest.close();
   await page.bringToFront();
+  await backWarning.getByRole('button', { name: '뒤로 가기' }).click();
+  assert.equal(context.pages().length, 1, 'stale confirmation never reopens a closed window');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   assert.equal(await backIn(1).isDisabled(), true);
-  console.log(engine, 'click Back twice in a managed popup, first page and closed window OK');
+  console.log(engine, 'Back warning, cancel, Escape, default Enter, confirmed steps and closed window OK');
   await embed(1);
   assert.equal(await backIn(1).count(), 0, 'no popup controls in inline mode');
   await frame(1).locator('#query').waitFor();
@@ -391,7 +440,12 @@ async function run() {
   assert.deepEqual(remote, ['sandbox.example.test']);
   await rightPopup.evaluate(() => history.pushState(null, '', '/detail/42'));
   await page.bringToFront();
-  await backIn(1).click();
+  await backIn(0).click();
+  assert.equal(await backWarning.locator('#back-target').textContent(), '1번 칸 · sandbox.example.test');
+  await returnToSplit();
+  await backWarning.getByRole('button', { name: '취소' }).click();
+  assert.deepEqual(await takeRequests(), [], 'no popup is raised while deciding or cancelling');
+  await confirmBack(1);
   await rightPopup.waitForURL('https://deny.example.test/');
   await page.bringToFront();
   assert.deepEqual(await takeRequests(), [['', windowName], ['', rightName]]);
@@ -605,7 +659,6 @@ async function run() {
     await page.mouse.move(x + (axis.startsWith('x') ? pixels : 0), y + (axis.startsWith('y') ? pixels : 0), { steps: 6 });
     await page.mouse.up();
   };
-  const visiblePanes = () => grid.locator('.split-pane:visible').count();
   assert.equal(await visiblePanes(), 2);
   // Dragging an inactive tab across the active one must not visit the dragged
   // workspace, reset the active board or reload its frames.

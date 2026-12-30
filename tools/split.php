@@ -123,6 +123,22 @@ declare(strict_types=1);
   </footer>
   <noscript>화면 분할을 사용하려면 JavaScript를 켜 주세요.</noscript>
 
+  <dialog id="back-dialog" role="alertdialog" aria-modal="true" aria-labelledby="back-heading" aria-describedby="back-target back-warning">
+    <div class="back-context">
+      <strong>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4a2 2 0 0 1 3.4 0l8.1 14a2 2 0 0 1-1.7 3H3.9a2 2 0 0 1-1.7-3zM12 9v5m0 3v.2"/></svg>
+        경고
+      </strong>
+      <span id="back-target"></span>
+    </div>
+    <h2 id="back-heading">이전 페이지로 돌아갈까요?</h2>
+    <p id="back-warning">저장하지 않은 내용이 사라질 수 있습니다.</p>
+    <div class="back-actions">
+      <button type="button" id="back-cancel" autofocus>취소</button>
+      <button type="button" id="back-confirm">뒤로 가기</button>
+    </div>
+  </dialog>
+
   <dialog id="phase-dialog" aria-labelledby="phase-heading">
     <form id="phase-form">
       <h2 id="phase-heading"></h2>
@@ -147,7 +163,7 @@ declare(strict_types=1);
 <template id="pane-template">
   <section class="split-pane">
     <header class="pane-bar">
-      <button type="button" class="pane-back" hidden disabled aria-label="이 창에서 뒤로 가기" title="이 창에서 이전 페이지로 이동">
+      <button type="button" class="pane-back" hidden disabled aria-label="이 창에서 뒤로 가기" aria-haspopup="dialog" aria-controls="back-dialog" title="이 창에서 이전 페이지로 이동">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
         <span>뒤로</span>
       </button>

@@ -31,6 +31,7 @@
   const mobile = matchMedia('(max-width: 680px)');
   const jumps = root.querySelectorAll('.pane-jumps button');
   const dialog = byId('phase-dialog');
+  const backDialog = byId('back-dialog');
   const nameField = byId('phase-name');
   const positionField = byId('phase-position');
   const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
@@ -365,7 +366,7 @@
     card.querySelector('a').hidden = connectedWindow(state);
     const back = card.closest('.split-pane').querySelector('.pane-back');
     if (back) {
-      back.disabled = !connectedWindow(state);
+      back.disabled = !backDialog || !connectedWindow(state);
       back.title = back.disabled ? '연결된 창이 필요합니다. ' + manualBack : '이 창에서 이전 페이지로 이동 · 작성 중인 내용은 먼저 저장하세요.';
     }
   }
@@ -405,12 +406,40 @@
     return backDocument + '#' + crypto.randomUUID();
   }
 
-  function backInWindow(pane) {
+  let pendingBack = null;
+  function requestBack(pane, trigger) {
+    if (!backDialog || backDialog.open) return;
     const card = pane.querySelector('.window-card');
     const item = loaded.get(pane);
     if (!item || !card || !connectedWindow(card.dataset.state)) return;
     const entry = siteWindows.get(item.key);
     if (entry?.url !== item.url || entry.popup.closed) return windowStatus(card, 'lost');
+    pendingBack = { pane, card, entry, trigger };
+    byId('back-target').textContent = (Number(pane.dataset.slot) + 1) + '번 칸 · ' + item.host;
+    backDialog.showModal();
+  }
+
+  byId('back-cancel')?.addEventListener('click', () => backDialog.close());
+  backDialog?.addEventListener('close', () => {
+    if (!backDialog.open) pendingBack = null;
+  });
+  byId('back-confirm')?.addEventListener('click', event => {
+    if (!backDialog.open || !pendingBack) return;
+    const { pane, card, entry, trigger } = pendingBack;
+    // In a four-pane layout the confirm button can appear under the pointer.
+    // A second tap on a different element may register as a new single click.
+    const repeatTap = event.timeStamp - trigger.timeStamp < 500 &&
+      Math.hypot(event.clientX - trigger.clientX, event.clientY - trigger.clientY) < 16;
+    if (event.detail > 1 || (event.detail && repeatTap)) {
+      byId('back-cancel').focus();
+      return;
+    }
+    backDialog.close();
+    // The site can close or be replaced from another tab while the warning is open.
+    const item = loaded.get(pane);
+    if (!item || !board.contains(card) || pane.hidden || !connectedWindow(card.dataset.state) ||
+        siteWindows.get(item.key) !== entry || entry.url !== item.url) return;
+    if (entry.popup.closed) return windowStatus(card, 'lost');
     // Restore stacking while the click still has user activation. Never use
     // the launch/replacement path, even after a layout change.
     const moved = card.dataset.state === 'moved';
@@ -430,7 +459,7 @@
       entry.backUrl = null;
       card.querySelector('.pane-message').textContent = '이동하지 못했습니다. ' + manualBack;
     }
-  }
+  });
 
   // Wait for the document itself, including when a site asks the user to
   // confirm leaving. Only the exact request in the original window may act.
@@ -524,7 +553,7 @@
       if (entry?.url !== item.url || entry.popup.closed) windowStatus(card, 'lost');
       else if (placementChanged(card, entry)) {
         if (card.dataset.state !== 'moved') windowStatus(card, 'moved');
-      } else if (raise) raiseWindow(card, entry);
+      } else if (raise && !backDialog?.open) raiseWindow(card, entry);
       else if (card.dataset.state === 'moved') windowStatus(card, 'opened');
     }
   }
@@ -1123,7 +1152,7 @@
       selectSlot(index);
       toggleSources(true);
     } else if (event.target.closest('.pane-back')) {
-      backInWindow(pane);
+      requestBack(pane, event);
     } else if (event.target.closest('.pane-mode, .window-embed')) {
       changeLinkMode(pane, !loaded.get(pane)?.openInSplit);
     } else if (event.target.closest('.pane-window, .window-launch')) {
@@ -1137,7 +1166,7 @@
     }
   });
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || dialog.open) return;
+    if (event.key !== 'Escape' || dialog.open || backDialog?.open) return;
     if (narrow.matches && root.classList.contains('show-sources')) toggleSources(false);
     else if (zoom !== null) { zoom = null; layout(); }
   });
