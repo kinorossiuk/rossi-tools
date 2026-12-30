@@ -243,6 +243,15 @@ body:has(.split-view) { min-height: 0; }
 .window-card > div { margin: auto; min-width: 0; }
 .window-card strong { font-size: .96rem; overflow-wrap: anywhere; }
 .window-card .pane-message { margin: 6px auto 12px; font-size: .8rem; }
+.previous-window { display: none; }
+.window-card[data-state="previous"] { padding-block: 8px; }
+.window-card[data-state="previous"] .previous-window {
+  display: flex; justify-content: center; align-items: center; gap: 6px;
+  margin: 12px auto 0; color: #ffd18a; font-weight: 600; line-height: 1.55;
+  word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance;
+}
+.window-card[data-state="previous"] .pane-message { width: min(96%, 360px); text-wrap: balance; }
+.window-card[data-state="previous"] .window-launch { background: var(--surface-2); color: var(--text); border-color: #666f61; }
 .window-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; font-size: .78rem; }
 .window-actions a { border-color: var(--line); color: var(--text); }
 .window-actions .window-launch, .window-actions .window-launch:enabled:hover { color: var(--bg); background: var(--acid); }

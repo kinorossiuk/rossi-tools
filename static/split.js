@@ -224,6 +224,8 @@
       }
       if (latest !== value) localStorage.setItem(storageKey, value);
       savedLayout = value;
+      // Swapping two identical direct URLs can still move the one live window.
+      rememberOpenWindows();
       status.textContent = '이 브라우저에 배치 저장됨';
       status.classList.remove('error');
     } catch {
@@ -287,7 +289,67 @@
   const siteWindows = new Map();
   const scriptUrl = document.currentScript.src;
   let backDocument;
+
+  // A new Chrome tab cannot rediscover a cross-origin popup by window.name.
+  // Keep the last known open slots separately from the saved layout. These
+  // hints can suppress an automatic launch, never supply a URL to open.
+  const previousWindows = new Map();
+  const windowStorageKey = 'rossi-tools-split-open-windows-v1';
+  const windowHintLifetime = 12 * 60 * 60 * 1000;
+  function readOpenWindows() {
+    if (!savedLayout) return;
+    try {
+      const rows = JSON.parse(localStorage.getItem(windowStorageKey));
+      if (!Array.isArray(rows)) return;
+      const now = Date.now();
+      for (const row of rows) {
+        if (!row || !Number.isInteger(row.tab) || !Number.isInteger(row.slot) ||
+            !Number.isFinite(row.until) || row.until <= now || row.until > now + windowHintLifetime) continue;
+        const key = state.tabs[row.tab]?.slots[row.slot];
+        const item = sources.get(key);
+        if (!item || item.tool || item.openInSplit || (item.id ?? null) !== row.link) continue;
+        previousWindows.set(key, { url: item.url, until: row.until });
+      }
+    } catch { /* The layout and live windows still work without recovery storage. */ }
+  }
+  function rememberOpenWindows() {
+    if (!savedLayout || storageReadFailed) return;
+    try {
+      // A stale tab must not assign its old windows to another tab's slots.
+      if (localStorage.getItem(storageKey) !== savedLayout) return;
+      const now = Date.now();
+      const rows = [];
+      state.tabs.forEach(({ slots }, tab) => slots.forEach((key, slot) => {
+        const item = sources.get(key);
+        if (!item || item.tool || item.openInSplit) return;
+        const entry = siteWindows.get(key);
+        const previous = previousWindows.get(key);
+        // Only a live handle can renew a hint. Reopening the workspace cannot.
+        let until = previous?.url === item.url ? previous.until : 0;
+        if (entry?.url === item.url && !entry.popup.closed) until = now + windowHintLifetime;
+        if (until > now) rows.push({ tab, slot, link: item.id ?? null, until });
+      }));
+      if (rows.length) localStorage.setItem(windowStorageKey, JSON.stringify(rows));
+      else localStorage.removeItem(windowStorageKey);
+    } catch { /* Storage can be blocked, including on the way out. */ }
+  }
+  readOpenWindows();
+  window.addEventListener('pagehide', rememberOpenWindows);
+
+  // Only the browser can interrupt a tab close. Cancelling must leave the
+  // live window handles, frames and drafts untouched.
+  function warnBeforeLeaving(event) {
+    if (!dialog.open && !address?.value.trim() && !state.tabs.some(tab => tab.slots.some(Boolean))) return;
+    event.preventDefault();
+    event.returnValue = true;
+  }
+  window.addEventListener('beforeunload', warnBeforeLeaving);
+  root.querySelector('.logout-form').addEventListener('submit', () => {
+    window.removeEventListener('beforeunload', warnBeforeLeaving);
+  });
+
   function forgetWindow(key) {
+    previousWindows.delete(key);
     siteWindows.get(key)?.owner?.remove();
     siteWindows.delete(key);
   }
@@ -349,6 +411,9 @@
   const switcher = /Mac/.test(navigator.platform) ? '브라우저의 창 메뉴' : 'Alt + Tab';
   const manualBack = '열린 창의 빈 곳을 우클릭해 ‘뒤로’를 선택하세요.';
   const windowLabels = {
+    previous: ['새 창으로 열기', /Android|iPhone|iPad/.test(navigator.userAgent) && mobile.matches
+      ? '브라우저의 탭 목록이나 최근 앱에서 기존 창을 찾아보세요.'
+      : '기존 창은 ' + switcher.replaceAll(' + ', '\u00a0+\u00a0') + ', 탭은 Ctrl\u00a0+\u00a0Tab으로 전환하세요.'],
     opened: ['열린 창 보기', '가려진 창은 ' + switcher + '에서 선택하세요.'],
     moved: ['이 칸에 창 열기', '바뀐 위치에 사이트를 새로 엽니다. 기존 창은 ' + switcher + '에서 선택하세요.'],
     tab: ['열린 탭 보기', '브라우저가 새 탭에서 열었습니다. Ctrl + Tab으로도 전환할 수 있습니다.'],
@@ -359,11 +424,12 @@
   };
   function windowStatus(card, state, requested = false) {
     const [label, message] = windowLabels[state];
+    if (state === 'lost' && card.dataset.state !== 'lost') rememberOpenWindows();
     card.dataset.state = state;
     card.querySelector('.pane-message').textContent = requested && state === 'opened'
       ? '창 전환을 요청했습니다. 보이지 않으면 ' + switcher + ' 또는 위의 ‘새 창’을 사용하세요.' : message;
     card.querySelector('.window-launch').textContent = label;
-    card.querySelector('a').hidden = connectedWindow(state);
+    card.querySelector('a').hidden = connectedWindow(state) || state === 'previous';
     const back = card.closest('.split-pane').querySelector('.pane-back');
     if (back) {
       back.disabled = !backDialog || !connectedWindow(state);
@@ -502,6 +568,10 @@
     }
     const manual = action === 'show';
     const entry = siteWindows.get(item.key);
+    const previous = previousWindows.get(item.key);
+    if (!manual && !entry && previous?.url === item.url && previous.until > Date.now()) {
+      return windowStatus(card, 'previous');
+    }
     const moved = placementChanged(card, entry);
     if (entry?.url === item.url && (!manual || connectedWindow(card.dataset.state))) {
       if (!moved) return raiseWindow(card, entry, manual);
@@ -534,6 +604,7 @@
     }
     forgetWindow(item.key);
     siteWindows.set(item.key, opened);
+    rememberOpenWindows();
     windowStatus(card, opened.asTab ? 'tab' : opened.owner ? 'opened' : 'limited');
   }
 
@@ -564,6 +635,7 @@
     if (document.hidden) {
       // A mobile browser can suspend a resize before the pointer is released.
       if (board?.classList.contains('resizing')) save();
+      rememberOpenWindows();
       // Some browsers turn a popup into a foreground tab. Don't immediately
       // send the user back to that tab when they return to the workspace.
       openedAsTab = performance.now() - lastWindowRequest < 500;
@@ -1217,6 +1289,9 @@
     for (const [key, entry] of siteWindows) {
       if (sources.get(key)?.url !== entry.url) forgetWindow(key);
     }
+    for (const [key, entry] of previousWindows) {
+      if (sources.get(key)?.url !== entry.url) previousWindows.delete(key);
+    }
     for (const tab of state.tabs) {
       if (!Array.from(filter.options).some(option => option.value === tab.filterId)) tab.filterId = '';
       tab.slots = tab.slots.map(key => sources.has(key) ? key : null);
@@ -1237,7 +1312,11 @@
   window.addEventListener('storage', event => {
     if ([store.storageKey, store.legacyStorageKey, null].includes(event.key)) refreshLinks();
   });
-  window.addEventListener('pageshow', event => { if (event.persisted) refreshLinks(); });
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+    refreshLinks();
+  });
 
   // Dashboard shortcuts can only target known entries, never a supplied URL.
   const params = new URLSearchParams(location.hash.slice(1));

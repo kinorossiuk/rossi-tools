@@ -196,6 +196,10 @@ declare(strict_types=1);
   <div class="window-card">
     <div>
       <strong></strong>
+      <div class="previous-window">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.2"/></svg>
+        중복 창을 막기 위해 자동 열기를 멈췄습니다.
+      </div>
       <p class="pane-message"></p>
       <div class="window-actions">
         <button type="button" class="window-launch">창 열기</button>

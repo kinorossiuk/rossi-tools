@@ -20,6 +20,10 @@ rejecting invalid input, replacing a URL in a managed popup, preserving a
 neighboring draft and restoring each pane independently across copies,
 reloads and logins.
 New and previously saved external links open a separate window automatically.
+The close test keeps both a direct URL and a registered site open. Chromium
+exercises cancelling and accepting the native tab-close prompt. Reopening
+the workspace, changing phases and reloading must leave the original
+windows untouched. Only an explicit retry should make a new site request.
 Clicking **← 뒤로** must show a warning with the pane number and host.
 Cancel, Escape and Enter with the default focus must preserve both drafts.
 Double-clicking Back in the fourth pane must leave the warning open even

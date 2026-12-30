@@ -153,6 +153,99 @@ async function run() {
   }
   console.log(engine, 'authenticated panel, workspace, unknown route and login policies OK');
 
+  // Keep an unrelated tab alive while actually closing the split workspace.
+  const openKey = 'rossi-tools-split-open-windows-v1';
+  const warnsOnClose = tab => tab.evaluate(() =>
+    !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  await page.evaluate(key => localStorage.setItem(key, JSON.stringify({
+    filters: [], links: [{ id: 'resume', name: '재개 테스트', url: 'https://deny.example.test/board' }],
+  })), linkKey);
+  const working = await context.newPage();
+  await working.goto(split);
+  assert.equal(await warnsOnClose(working), false, 'empty workspaces close freely');
+  const firstOpen = context.waitForEvent('page');
+  const directSite = 'https://cbt.example.test/items?test=private';
+  await working.fill('#direct-url', directSite);
+  await working.locator('#direct-url').press('Enter');
+  const live = await checkPopup(firstOpen, 'cbt.example.test');
+  await live.locator('#detail').click();
+  await live.waitForURL('**/detail/42');
+  await live.locator('#query').fill('작업 중인 초안');
+  await live.evaluate(() => sessionStorage.setItem('fixture', 'current'));
+  await working.bringToFront();
+  const linkOpen = context.waitForEvent('page');
+  await working.locator('#site-list button').click();
+  const linked = await checkPopup(linkOpen, 'deny.example.test');
+  await working.bringToFront();
+  // Same URL, independent windows. Only the one still open should move with its pane.
+  await working.locator('button[data-count="3"]').click();
+  await working.locator('[data-slot="2"] .pane-empty').click();
+  const duplicateOpen = context.waitForEvent('page');
+  await working.fill('#direct-url', directSite);
+  await working.locator('#direct-url').press('Enter');
+  const duplicate = await checkPopup(duplicateOpen, 'cbt.example.test');
+  await duplicate.close();
+  await working.bringToFront();
+  await working.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const handle = index => working.locator('[data-slot="' + index + '"] .pane-pick');
+  await handle(0).dragTo(handle(2));
+  assert.deepEqual(await working.evaluate(key => JSON.parse(localStorage.getItem(key)).map(row => row.slot), openKey), [1, 2]);
+  await handle(2).dragTo(handle(0));
+  await working.locator('button[data-count="2"]').click();
+  const savedWork = await stored();
+  assert.equal(await warnsOnClose(working), true);
+  if (engine === 'chromium') {
+    for (const leave of [false, true]) {
+      const prompt = working.waitForEvent('dialog');
+      await working.close({ runBeforeUnload: true });
+      const warning = await prompt;
+      assert.equal(warning.type(), 'beforeunload');
+      if (leave) {
+        await Promise.all([working.waitForEvent('close'), warning.accept()]);
+      } else {
+        await warning.dismiss();
+        assert.ok(!working.isClosed());
+        assert.ok(await working.locator('[data-slot="0"] .pane-back').first().isEnabled());
+        assert.equal(await live.locator('#query').inputValue(), '작업 중인 초안');
+      }
+    }
+  } else await working.close();
+
+  remote.length = 0;
+  const returning = await context.newPage();
+  await returning.goto(split);
+  const held = returning.locator('.window-card[data-state="previous"]');
+  await held.nth(1).waitFor();
+  const hints = () => returning.evaluate(key => JSON.parse(localStorage.getItem(key)), openKey);
+  const openRows = await hints();
+  assert.equal(openRows.length, 2);
+  assert.doesNotMatch(JSON.stringify(openRows), /example|private|fixture|초안|ROSSITOOLSSESSID/);
+  assert.equal(await returning.locator('.pane-back:enabled').count(), 0);
+  await returning.getByRole('tab', { name: 'cbt' }).click();
+  await returning.getByRole('tab', { name: 'sandbox' }).click();
+  await returning.reload();
+  await held.nth(1).waitFor();
+  assert.deepEqual(await stored(), savedWork);
+  assert.deepEqual(await hints(), openRows, 'reopening does not extend the retention period');
+  assert.equal(context.pages().length, 4, 'no helper tab or duplicate site');
+  assert.deepEqual(remote, []);
+  const manualOpen = context.waitForEvent('page');
+  await held.first().getByRole('button', { name: '새 창으로 열기' }).click();
+  const manual = await checkPopup(manualOpen, 'cbt.example.test');
+  assert.deepEqual(remote, ['cbt.example.test']);
+  assert.equal(new URL(live.url()).pathname, '/detail/42');
+  assert.equal(await live.locator('#query').inputValue(), '작업 중인 초안');
+  assert.equal(await live.evaluate(() => sessionStorage.getItem('fixture')), 'current');
+  await manual.close();
+  await returning.bringToFront();
+  await returning.close();
+  await linked.close();
+  await live.close();
+  await page.bringToFront();
+  await page.evaluate(keys => keys.forEach(key => localStorage.removeItem(key)), [layoutKey, linkKey, openKey]);
+  remote.length = 0;
+  console.log(engine, 'split tab close, retained sessions, no automatic duplicate and manual retry OK');
+
   // Deployment URLs can change before a site is ever registered.
   await page.goto(split);
   const address = page.locator('#direct-url');
