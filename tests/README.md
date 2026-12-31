@@ -24,6 +24,12 @@ The close test keeps both a direct URL and a registered site open. Chromium
 exercises cancelling and accepting the native tab-close prompt. Reopening
 the workspace, changing phases and reloading must leave the original
 windows untouched. Only an explicit retry should make a new site request.
+The window group check uses real site popups, overrides the browser platform
+to select the Mac code path and models a desktop that keeps only the last
+activation in a burst. It verifies selected-last order on a wide grid and
+one through six panes at 640 px, rapid reselection, cancellation on a phase
+change and preservation of each draft. Native macOS stacking still needs a
+desktop check.
 Clicking **← 뒤로** must show a warning with the pane number and host.
 Cancel, Escape and Enter with the default focus must preserve both drafts.
 Double-clicking Back in the fourth pane must leave the warning open even
@@ -68,6 +74,9 @@ opening pane 1, both windows should be above the workspace. Bring the
 workspace forward and click **열린 창 보기** in each pane in turn. Both windows
 should return together with the chosen one on top, without reloading either
 site. Repeat with three through six panes and both orientations where available.
+Also narrow the desktop browser to 640 CSS pixels with a mouse or trackpad.
+Switch between panes 1 and 2, then switch phases during a group activation.
+No delayed activation from the old phase should interrupt the new one.
 Check that separate windows fit their panes on a laptop display. Hidden panes and closed windows
 should stay out of the group.
 Open a site in slot 6, drag its title to slot 4 and select five panes.

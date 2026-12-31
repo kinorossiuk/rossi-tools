@@ -28,7 +28,11 @@
   const filter = byId('source-filter');
   const sidebar = byId('split-sources');
   const narrow = matchMedia('(max-width: 840px)');
-  const mobile = matchMedia('(max-width: 680px)');
+  const listWidth = 680;
+  const mobile = matchMedia('(max-width: ' + listWidth + 'px)');
+  const finePointer = matchMedia('(any-pointer: fine)');
+  // A narrow desktop window still has independent popups, even in the list layout.
+  const canGroupWindows = () => innerWidth > listWidth || finePointer.matches;
   const jumps = root.querySelectorAll('.pane-jumps button');
   const dialog = byId('phase-dialog');
   const backDialog = byId('back-dialog');
@@ -256,7 +260,7 @@
     if (!narrow.matches && open !== state.showSources) {
       state.showSources = open;
       save();
-      checkWindows(false);
+      checkWindows();
     }
     if (!open) resetAddress();
     if (open && focus) {
@@ -403,12 +407,14 @@
     if (!entry?.owner?.isConnected || entry.asTab) return false;
     // Temporary zoom and the scrolling mobile list hide the desktop grid.
     // Preserve any pending move until its real pane can be measured again.
-    if (zoom !== null || mobile.matches) return card.dataset.state === 'moved';
+    // A resize can run before the media query reports the new list layout.
+    if (zoom !== null || innerWidth <= listWidth) return card.dataset.state === 'moved';
     return entry.features !== windowFeatures(card.closest('.split-pane'));
   }
 
   const connectedWindow = state => state === 'opened' || state === 'tab' || state === 'moved';
-  const switcher = /Mac/.test(navigator.platform) ? '브라우저의 창 메뉴' : 'Alt + Tab';
+  const mac = /Mac/.test(navigator.platform);
+  const switcher = mac ? '브라우저의 창 메뉴' : 'Alt + Tab';
   const manualBack = '열린 창의 빈 곳을 우클릭해 ‘뒤로’를 선택하세요.';
   const windowLabels = {
     previous: ['새 창으로 열기', /Android|iPhone|iPad/.test(navigator.userAgent) && mobile.matches
@@ -509,7 +515,7 @@
     // Restore stacking while the click still has user activation. Never use
     // the launch/replacement path, even after a layout change.
     const moved = card.dataset.state === 'moved';
-    if (!mobile.matches && !entry.asTab) checkWindows(true, item.key);
+    if (canGroupWindows() && !entry.asTab) checkWindows(raiseWindow, item.key);
     raiseWindow(card, entry, true);
     if (!connectedWindow(card.dataset.state)) return;
     windowStatus(card, moved ? 'moved' : card.dataset.state);
@@ -556,28 +562,31 @@
     const item = loaded.get(pane);
     if (!item) return;
     const card = pane.querySelector('.window-card');
+    const manual = action === 'show';
+    const entry = siteWindows.get(item.key);
+    const moved = card && placementChanged(card, entry);
     // Opening a new popup consumes the click Chrome needs to raise its peers.
     // Raise those first. A phase switch already visits every visible window.
-    if (card && !mobile.matches && action !== 'activate' && card.dataset.state !== 'tab') {
-      checkWindows(true, item.key);
+    if (card && canGroupWindows() && action !== 'activate' && card.dataset.state !== 'tab') {
+      if (mac && manual && card.dataset.state === 'opened' && entry?.url === item.url && !moved) {
+        return showWindowGroup(item.key, card, entry);
+      }
+      checkWindows(raiseWindow, item.key);
     }
     if (!card || action === 'new') {
       window.open(item.url, '_blank', windowFeatures(pane) + ',noopener,noreferrer');
       byId('split-status').textContent = '창이 열리지 않으면 팝업 권한을 확인하거나 새 탭 버튼을 사용하세요.';
       return;
     }
-    const manual = action === 'show';
-    const entry = siteWindows.get(item.key);
     const previous = previousWindows.get(item.key);
     if (!manual && !entry && previous?.url === item.url && previous.until > Date.now()) {
       return windowStatus(card, 'previous');
     }
-    const moved = placementChanged(card, entry);
     if (entry?.url === item.url && (!manual || connectedWindow(card.dataset.state))) {
       if (!moved) return raiseWindow(card, entry, manual);
-      // Never reload a site on a layout change or a tab switch. Only an
-      // explicit click can open a replacement at the pane's new coordinates.
-      if (!manual) return windowStatus(card, entry.popup.closed ? 'lost' : 'moved');
+      // The screen position can change between rendering the button and a click.
+      // Only a click on the relocation button may start a replacement.
+      if (!manual || card.dataset.state !== 'moved') return windowStatus(card, entry.popup.closed ? 'lost' : 'moved');
     }
     // Never recursively launch a saved link to this workspace.
     if (!manual && new URL(item.url).origin === location.origin) return windowStatus(card, 'manual');
@@ -614,7 +623,7 @@
 
   // Only target existing windows on the active board. Never reopen a closed
   // site or steal focus on ordinary clicks back into the workspace.
-  function checkWindows(raise, exceptKey = null) {
+  function checkWindows(onReady, exceptKey = null) {
     if (document.hidden || !board || dialog.open) return;
     for (const card of visibleWindowCards()) {
       if (!connectedWindow(card.dataset.state)) continue;
@@ -624,15 +633,49 @@
       if (entry?.url !== item.url || entry.popup.closed) windowStatus(card, 'lost');
       else if (placementChanged(card, entry)) {
         if (card.dataset.state !== 'moved') windowStatus(card, 'moved');
-      } else if (raise && !backDialog?.open) raiseWindow(card, entry);
-      else if (card.dataset.state === 'moved') windowStatus(card, 'opened');
+      } else {
+        if (card.dataset.state === 'moved') windowStatus(card, 'opened');
+        if (onReady && !entry.asTab && !backDialog?.open) onReady(card, entry);
+      }
     }
   }
-  window.addEventListener('focus', () => checkWindows(false));
-  window.addEventListener('resize', () => checkWindows(false));
+  // Space out Mac window activations so the desktop can apply each one
+  // before the next request. Never launch a site from a delayed callback.
+  let pendingRaise;
+  function cancelWindowGroup() {
+    clearTimeout(pendingRaise);
+    pendingRaise = undefined;
+  }
+  function showWindowGroup(key, selectedCard, selectedEntry) {
+    cancelWindowGroup();
+    const queue = [];
+    checkWindows((card, entry) => queue.push({ card, entry }), key);
+    queue.push({ card: selectedCard, entry: selectedEntry });
+    const started = performance.now();
+    function next() {
+      // A suspended page must not steal focus later on.
+      pendingRaise = undefined;
+      if (document.hidden || dialog.open || backDialog?.open || performance.now() - started > 750) return;
+      const { card, entry } = queue.shift();
+      const pane = card.closest('.split-pane');
+      const item = loaded.get(pane);
+      if (item && board.contains(pane) && !pane.hidden && siteWindows.get(item.key) === entry &&
+          entry.url === item.url && card.dataset.state === 'opened' && !placementChanged(card, entry)) {
+        raiseWindow(card, entry, card === selectedCard);
+      }
+      if (queue.length) pendingRaise = setTimeout(next, 45);
+    }
+    next();
+  }
+  window.addEventListener('pointerdown', cancelWindowGroup, true);
+  window.addEventListener('keydown', cancelWindowGroup, true);
+  window.addEventListener('pagehide', cancelWindowGroup);
+  window.addEventListener('focus', () => checkWindows());
+  window.addEventListener('resize', () => checkWindows());
   let openedAsTab = false;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      cancelWindowGroup();
       // A mobile browser can suspend a resize before the pointer is released.
       if (board?.classList.contains('resizing')) save();
       rememberOpenWindows();
@@ -640,7 +683,7 @@
       // send the user back to that tab when they return to the workspace.
       openedAsTab = performance.now() - lastWindowRequest < 500;
     } else {
-      checkWindows(!mobile.matches && !openedAsTab);
+      checkWindows(canGroupWindows() && !openedAsTab ? raiseWindow : undefined);
     }
   });
 
@@ -810,7 +853,7 @@
     }
     function finishResize() {
       board.classList.remove('resizing');
-      checkWindows(false);
+      checkWindows();
       save();
     }
     function reset() {
@@ -886,6 +929,7 @@
   }
 
   function layout(activateWindows = false) {
+    cancelWindowGroup();
     const tab = current();
     const single = tab.count === 1;
     board.dataset.count = tab.count;
@@ -922,7 +966,7 @@
     selectSlot(Math.min(selected, tab.count - 1));
     describeLayout();
     save();
-    checkWindows(false);
+    checkWindows();
     for (const card of visibleWindowCards()) {
       if (activateWindows || !card.dataset.state) {
         openWindow(card.closest('.split-pane'), activateWindows ? 'activate' : 'assign');

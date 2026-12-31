@@ -52,6 +52,91 @@ async function shot(label) {
   }
 }
 
+async function checkWindowGroups(context, split, remote) {
+  const workspace = await context.newPage();
+  await workspace.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'MacIntel' }));
+  await workspace.goto(split);
+  const count = n => workspace.locator('button[data-count="' + n + '"]').click();
+  const button = i => workspace.locator('[data-slot="' + i + '"] .window-launch');
+  const sites = [];
+  const names = [];
+  await count(6);
+  for (let i = 0; i < 6; i++) {
+    const opened = context.waitForEvent('page');
+    const host = i % 2 ? 'deny.example.test' : 'cbt.example.test';
+    await workspace.fill('#direct-url', 'https://' + host + '/board/' + i);
+    await workspace.press('#direct-url', 'Enter');
+    const popup = await opened;
+    await popup.locator('#query').fill('draft ' + i);
+    sites.push(popup);
+    names.push(await popup.evaluate(() => window.name));
+    await workspace.bringToFront();
+  }
+  assert.equal(new Set(names).size, 6);
+  const loads = remote.slice();
+  await workspace.evaluate(() => {
+    // Model a desktop that honors only the last activation in a burst.
+    // The browser still targets the real named windows.
+    window.activations = [];
+    let pending = false;
+    for (const owner of document.querySelectorAll('body > iframe')) {
+      const open = owner.contentWindow.open.bind(owner.contentWindow);
+      owner.contentWindow.open = (url, name, features) => {
+        if (!url) {
+          if (pending) window.activations.pop();
+          else setTimeout(() => { pending = false; }, 0);
+          pending = true;
+          window.activations.push(name);
+        }
+        return open(url, name, features);
+      };
+    }
+  });
+  const take = () => workspace.evaluate(() => window.activations.splice(0));
+  async function show(n, target) {
+    assert.equal(await button(target).textContent(), '열린 창 보기');
+    await button(target).click();
+    await workspace.waitForFunction(name => window.activations.at(-1) === name, names[target]);
+    await workspace.bringToFront();
+    const peers = names.slice(0, n).filter(name => name !== names[target]);
+    assert.deepEqual(await take(), [...peers, names[target]], 'restore the group and leave the selected pane on top');
+  }
+  await show(6, 0);
+  await workspace.setViewportSize({ width: 640, height: 900 });
+  for (let n = 1; n <= 6; n++) {
+    await count(n);
+    await show(n, 0);
+    if (n > 1) await show(n, 1);
+  }
+  // A second selection in the same turn must take over the first group.
+  await workspace.evaluate(() => {
+    const buttons = document.querySelectorAll('.window-launch');
+    buttons[0].click();
+    buttons[1].click();
+  });
+  await workspace.waitForFunction(name => window.activations.at(-1) === name, names[1]);
+  assert.deepEqual(await take(), [names[0], ...names.slice(2), names[1]]);
+  await workspace.bringToFront();
+  // Changing the active board during a group must cancel the remaining requests.
+  await workspace.evaluate(() => {
+    document.querySelector('[data-slot="0"] .window-launch').click();
+    document.querySelectorAll('#phase-tabs button')[1].click();
+  });
+  await workspace.waitForTimeout(300);
+  assert.deepEqual(await take(), [names[1]]);
+  assert.deepEqual(remote, loads);
+  assert.equal(context.pages().length, sites.length + 2);
+  for (const [i, site] of sites.entries()) {
+    assert.equal(await site.locator('#query').inputValue(), 'draft ' + i);
+    await site.close();
+  }
+  await workspace.close();
+  await page.bringToFront();
+  await page.evaluate(keys => keys.forEach(key => localStorage.removeItem(key)), [layoutKey, 'rossi-tools-split-open-windows-v1']);
+  remote.length = 0;
+  console.log(engine, 'Mac window-only groups, 1–6 narrow desktop panes, selected last and phase cancellation OK');
+}
+
 async function run() {
   const base = await serve();
   const split = base + '/tools/split/';
@@ -152,6 +237,8 @@ async function run() {
     assert.ok(headers['content-security-policy'].includes('form-action ' + formAction + ';'));
   }
   console.log(engine, 'authenticated panel, workspace, unknown route and login policies OK');
+
+  await checkWindowGroups(context, split, remote);
 
   // Keep an unrelated tab alive while actually closing the split workspace.
   const openKey = 'rossi-tools-split-open-windows-v1';
@@ -505,6 +592,7 @@ async function run() {
   assert.deepEqual(await takeRequests(), [['', rightName], ['https://sandbox.example.test/board', windowName]]);
   for (const [index, first, last] of [[1, windowName, rightName], [0, rightName, windowName]]) {
     await pane(index).locator('.window-launch').click();
+    await page.waitForFunction(() => window.requests.length >= 2);
     await page.bringToFront();
     assert.deepEqual(await takeRequests(), [['', first], ['', last]]);
   }
