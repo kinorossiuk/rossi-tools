@@ -53,6 +53,11 @@ async function shot(label) {
 }
 
 async function checkWindowGroups(context, split, remote) {
+  const openKey = 'rossi-tools-split-open-windows-v1';
+  const shared = 'link:shared';
+  await page.evaluate(key => localStorage.setItem(key, JSON.stringify({
+    filters: [], links: [{ id: 'shared', name: '같은 업무 링크', url: 'https://cbt.example.test/board' }],
+  })), linkKey);
   const workspace = await context.newPage();
   await workspace.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'MacIntel' }));
   await workspace.goto(split);
@@ -63,9 +68,13 @@ async function checkWindowGroups(context, split, remote) {
   await count(6);
   for (let i = 0; i < 6; i++) {
     const opened = context.waitForEvent('page');
-    const host = i % 2 ? 'deny.example.test' : 'cbt.example.test';
-    await workspace.fill('#direct-url', 'https://' + host + '/board/' + i);
-    await workspace.press('#direct-url', 'Enter');
+    // The very same registry ID must work in multiple panes. Two pasted
+    // copies of its URL would already be distinct slot objects.
+    if (i < 2 || i === 5) await workspace.locator('[data-source="' + shared + '"]').click();
+    else {
+      await workspace.fill('#direct-url', 'https://deny.example.test/board/' + i);
+      await workspace.press('#direct-url', 'Enter');
+    }
     const popup = await opened;
     await popup.locator('#query').fill('draft ' + i);
     sites.push(popup);
@@ -73,6 +82,9 @@ async function checkWindowGroups(context, split, remote) {
     await workspace.bringToFront();
   }
   assert.equal(new Set(names).size, 6);
+  const layout = () => workspace.evaluate(key => JSON.parse(localStorage.getItem(key)), layoutKey);
+  assert.deepEqual((await layout()).tabs[0].slots.slice(0, 2), [shared, shared]);
+  assert.deepEqual((await layout()).windowOnly, [shared]);
   const loads = remote.slice();
   await workspace.evaluate(() => {
     // Model a desktop that honors only the last activation in a burst.
@@ -126,15 +138,43 @@ async function checkWindowGroups(context, split, remote) {
   assert.deepEqual(await take(), [names[1]]);
   assert.deepEqual(remote, loads);
   assert.equal(context.pages().length, sites.length + 2);
+  console.log(engine, 'Mac window-only groups, 1–6 narrow desktop panes, selected last and phase cancellation OK');
+
+  await workspace.setViewportSize({ width: 1440, height: 900 });
+  await workspace.getByRole('tab', { name: 'sandbox' }).click();
+  await workspace.bringToFront();
+  await count(2);
+  await take();
+  assert.equal(await button(0).textContent(), '이 칸에 창 열기');
+  assert.equal(await button(1).textContent(), '이 칸에 창 열기');
+  const relocating = context.waitForEvent('page');
+  await button(1).click();
+  const replacement = await relocating;
+  await replacement.locator('#query').fill('new second draft');
+  names[1] = await replacement.evaluate(() => window.name);
+  await workspace.bringToFront();
+  await take();
+  await show(2, 1);
+  assert.equal(await button(0).textContent(), '이 칸에 창 열기', 'show the first window without replacing it');
+  assert.deepEqual(remote, [...loads, 'cbt.example.test']);
+  assert.equal(context.pages().length, sites.length + 3);
+  assert.equal(await replacement.locator('#query').inputValue(), 'new second draft');
   for (const [i, site] of sites.entries()) {
     assert.equal(await site.locator('#query').inputValue(), 'draft ' + i);
     await site.close();
   }
+  await workspace.bringToFront();
+  await workspace.evaluate(() => window.dispatchEvent(new Event('focus')));
+  assert.equal(await button(0).textContent(), '새 창으로 열기');
+  assert.equal(await button(1).textContent(), '열린 창 보기');
+  const hints = await workspace.evaluate(key => JSON.parse(localStorage.getItem(key)), openKey);
+  assert.deepEqual(hints.map(row => [row.slot, row.link]), [[1, 'shared']]);
+  await replacement.close();
   await workspace.close();
   await page.bringToFront();
-  await page.evaluate(keys => keys.forEach(key => localStorage.removeItem(key)), [layoutKey, 'rossi-tools-split-open-windows-v1']);
+  await page.evaluate(keys => keys.forEach(key => localStorage.removeItem(key)), [layoutKey, linkKey, openKey]);
   remote.length = 0;
-  console.log(engine, 'Mac window-only groups, 1–6 narrow desktop panes, selected last and phase cancellation OK');
+  console.log(engine, 'same registered link, 6 to 2, relocate then show, independent windows, drafts and close hints OK');
 }
 
 async function run() {

@@ -28,8 +28,10 @@ The window group check uses real site popups, overrides the browser platform
 to select the Mac code path and models a desktop that keeps only the last
 activation in a burst. It verifies selected-last order on a wide grid and
 one through six panes at 640 px, rapid reselection, cancellation on a phase
-change and preservation of each draft. Native macOS stacking still needs a
-desktop check.
+change and preservation of each draft. Panes 1, 2 and 6 use the same saved
+link ID. After switching from six panes to two, relocating pane 2 and showing
+it must raise pane 1 without reloading it. Closing pane 1 must leave the
+recovery hint for pane 2 intact. Native macOS stacking still needs a desktop check.
 Clicking **← 뒤로** must show a warning with the pane number and host.
 Cancel, Escape and Enter with the default focus must preserve both drafts.
 Double-clicking Back in the fourth pane must leave the warning open even
@@ -74,6 +76,10 @@ opening pane 1, both windows should be above the workspace. Bring the
 workspace forward and click **열린 창 보기** in each pane in turn. Both windows
 should return together with the chosen one on top, without reloading either
 site. Repeat with three through six panes and both orientations where available.
+Repeat by selecting the same saved link from the list in both panes. Type
+different drafts, change the layout, then click **이 칸에 창 열기** followed by
+**열린 창 보기** in pane 2. Its new window and the original pane 1 window
+should both be above the workspace. Check the original drafts in both old windows.
 Also narrow the desktop browser to 640 CSS pixels with a mouse or trackpad.
 Switch between panes 1 and 2, then switch phases during a group activation.
 No delayed activation from the old phase should interrupt the new one.

@@ -137,10 +137,22 @@
     return url ? setAddress(url, slot.openInSplit) : null;
   }
 
-  function removeAddress(slot) {
-    if (!isDirect(slot)) return;
-    forgetWindow(slot);
-    sources.delete(slot);
+  // Saved slots contain registry IDs, not window identities. A second use
+  // of a link on the same board needs its own opener, history and draft.
+  // Keep the usual shared key for a single occurrence across phase tabs.
+  const windowKeys = new WeakMap();
+  function setSlot(tab, index, key) {
+    const old = tab.slots[index];
+    if (old === key) return;
+    const keys = windowKeys.get(tab);
+    if (isDirect(old) || keys[index]?.linkKey) forgetWindow(keys[index]);
+    if (isDirect(old)) sources.delete(old);
+    tab.slots[index] = key;
+    keys[index] = typeof key === 'string' && key.startsWith('link:') && keys.includes(key)
+      ? { linkKey: key } : key;
+  }
+  function paneWindowKey(pane) {
+    return windowKeys.get(current())[Number(pane.dataset.slot)];
   }
 
   // Two tracks use x or y. Three tracks use two cumulative percentages,
@@ -159,12 +171,15 @@
     for (let n = 2; n <= maxPanes; n++) {
       if (n !== count && data.layouts?.[n]) layouts[n] = readGeometry(data.layouts[n]);
     }
-    return {
+    const tab = {
       name: cleanName(data.name),
       filterId: Array.from(filter.options).some(option => option.value === data.filterId) ? data.filterId : '',
       count, ...readGeometry(count === 1 ? undefined : data), layouts,
-      slots: Array.from({ length: maxPanes }, (_, i) => readSlot(data.slots?.[i])),
+      slots: Array(maxPanes).fill(null),
     };
+    windowKeys.set(tab, []);
+    for (let i = 0; i < maxPanes; i++) setSlot(tab, i, readSlot(data.slots?.[i]));
+    return tab;
   }
 
   function availableTabName(entries, name) {
@@ -309,10 +324,10 @@
       for (const row of rows) {
         if (!row || !Number.isInteger(row.tab) || !Number.isInteger(row.slot) ||
             !Number.isFinite(row.until) || row.until <= now || row.until > now + windowHintLifetime) continue;
-        const key = state.tabs[row.tab]?.slots[row.slot];
-        const item = sources.get(key);
+        const tab = state.tabs[row.tab];
+        const item = sources.get(tab?.slots[row.slot]);
         if (!item || item.tool || item.openInSplit || (item.id ?? null) !== row.link) continue;
-        previousWindows.set(key, { url: item.url, until: row.until });
+        previousWindows.set(windowKeys.get(tab)[row.slot], { url: item.url, until: row.until });
       }
     } catch { /* The layout and live windows still work without recovery storage. */ }
   }
@@ -323,9 +338,10 @@
       if (localStorage.getItem(storageKey) !== savedLayout) return;
       const now = Date.now();
       const rows = [];
-      state.tabs.forEach(({ slots }, tab) => slots.forEach((key, slot) => {
-        const item = sources.get(key);
+      state.tabs.forEach((phase, tab) => phase.slots.forEach((source, slot) => {
+        const item = sources.get(source);
         if (!item || item.tool || item.openInSplit) return;
+        const key = windowKeys.get(phase)[slot];
         const entry = siteWindows.get(key);
         const previous = previousWindows.get(key);
         // Only a live handle can renew a hint. Reopening the workspace cannot.
@@ -398,7 +414,7 @@
     // dispatching a hidden event. Raising that tab on return traps the user.
     const asTab = visibleAtLaunch && document.hidden;
     nextOwner = createWindowOwner();
-    return { url: item.url, owner, blank: owner.contentDocument, popup, name, asTab, features };
+    return { url: item.url, owner, blank: owner.contentDocument, popup, name, asTab, features, slot: pane.dataset.slot };
   }
 
   // Targeting a named cross-origin window only raises it. Compare the current
@@ -448,12 +464,13 @@
       if (entry.popup.closed) return windowStatus(card, 'lost');
       if (entry.owner && entry.owner.contentDocument === entry.blank) {
         if (entry.asTab && !manual) return windowStatus(card, 'tab');
+        const state = entry.asTab ? 'tab' : placementChanged(card, entry) ? 'moved' : 'opened';
         // The empty URL keeps the current page and any unsaved edits intact.
         lastWindowRequest = performance.now();
         const target = entry.owner.contentWindow.open('', entry.name, 'popup');
-        if (target === entry.popup) return windowStatus(card, entry.asTab ? 'tab' : 'opened', manual);
+        if (target === entry.popup) return windowStatus(card, state, manual);
         // A blocked background request can still work with a user's click.
-        if (!target && !manual) return windowStatus(card, 'opened');
+        if (!target && !manual) return windowStatus(card, state);
         // A site can change its window name. Close only a newly created blank.
         if (target && target.opener === entry.owner.contentWindow && target.location.href === 'about:blank') {
           target.close();
@@ -484,7 +501,7 @@
     const card = pane.querySelector('.window-card');
     const item = loaded.get(pane);
     if (!item || !card || !connectedWindow(card.dataset.state)) return;
-    const entry = siteWindows.get(item.key);
+    const entry = siteWindows.get(paneWindowKey(pane));
     if (entry?.url !== item.url || entry.popup.closed) return windowStatus(card, 'lost');
     pendingBack = { pane, card, entry, trigger };
     byId('back-target').textContent = (Number(pane.dataset.slot) + 1) + '번 칸 · ' + item.host;
@@ -510,12 +527,12 @@
     // The site can close or be replaced from another tab while the warning is open.
     const item = loaded.get(pane);
     if (!item || !board.contains(card) || pane.hidden || !connectedWindow(card.dataset.state) ||
-        siteWindows.get(item.key) !== entry || entry.url !== item.url) return;
+        siteWindows.get(paneWindowKey(pane)) !== entry || entry.url !== item.url) return;
     if (entry.popup.closed) return windowStatus(card, 'lost');
     // Restore stacking while the click still has user activation. Never use
     // the launch/replacement path, even after a layout change.
     const moved = card.dataset.state === 'moved';
-    if (canGroupWindows() && !entry.asTab) checkWindows(raiseWindow, item.key);
+    if (canGroupWindows() && !entry.asTab) checkWindows(raiseWindow, paneWindowKey(pane));
     raiseWindow(card, entry, true);
     if (!connectedWindow(card.dataset.state)) return;
     windowStatus(card, moved ? 'moved' : card.dataset.state);
@@ -550,7 +567,7 @@
       if (first) {
         for (const card of visibleWindowCards()) {
           const pane = card.closest('.split-pane');
-          if (siteWindows.get(loaded.get(pane).key) !== entry) continue;
+          if (siteWindows.get(paneWindowKey(pane)) !== entry) continue;
           card.querySelector('.pane-message').textContent = '이 창에 이전 페이지가 없습니다.';
           byId('split-status').textContent = (Number(pane.dataset.slot) + 1) + '번 창에 이전 페이지가 없습니다.';
         }
@@ -563,22 +580,23 @@
     if (!item) return;
     const card = pane.querySelector('.window-card');
     const manual = action === 'show';
-    const entry = siteWindows.get(item.key);
+    const key = paneWindowKey(pane);
+    const entry = siteWindows.get(key);
     const moved = card && placementChanged(card, entry);
     // Opening a new popup consumes the click Chrome needs to raise its peers.
     // Raise those first. A phase switch already visits every visible window.
     if (card && canGroupWindows() && action !== 'activate' && card.dataset.state !== 'tab') {
       if (mac && manual && card.dataset.state === 'opened' && entry?.url === item.url && !moved) {
-        return showWindowGroup(item.key, card, entry);
+        return showWindowGroup(key, card, entry);
       }
-      checkWindows(raiseWindow, item.key);
+      checkWindows(raiseWindow, key, manual);
     }
     if (!card || action === 'new') {
       window.open(item.url, '_blank', windowFeatures(pane) + ',noopener,noreferrer');
       byId('split-status').textContent = '창이 열리지 않으면 팝업 권한을 확인하거나 새 탭 버튼을 사용하세요.';
       return;
     }
-    const previous = previousWindows.get(item.key);
+    const previous = previousWindows.get(key);
     if (!manual && !entry && previous?.url === item.url && previous.until > Date.now()) {
       return windowStatus(card, 'previous');
     }
@@ -611,8 +629,8 @@
       }
       return windowStatus(card, 'blocked');
     }
-    forgetWindow(item.key);
-    siteWindows.set(item.key, opened);
+    forgetWindow(key);
+    siteWindows.set(key, opened);
     rememberOpenWindows();
     windowStatus(card, opened.asTab ? 'tab' : opened.owner ? 'opened' : 'limited');
   }
@@ -623,20 +641,25 @@
 
   // Only target existing windows on the active board. Never reopen a closed
   // site or steal focus on ordinary clicks back into the workspace.
-  function checkWindows(onReady, exceptKey = null) {
+  function checkWindows(onReady, exceptKey = null, includeResized = false) {
     if (document.hidden || !board || dialog.open) return;
     for (const card of visibleWindowCards()) {
       if (!connectedWindow(card.dataset.state)) continue;
-      const item = loaded.get(card.closest('.split-pane'));
-      if (item.key === exceptKey) continue;
-      const entry = siteWindows.get(item.key);
-      if (entry?.url !== item.url || entry.popup.closed) windowStatus(card, 'lost');
-      else if (placementChanged(card, entry)) {
-        if (card.dataset.state !== 'moved') windowStatus(card, 'moved');
-      } else {
-        if (card.dataset.state === 'moved') windowStatus(card, 'opened');
-        if (onReady && !entry.asTab && !backDialog?.open) onReady(card, entry);
+      const pane = card.closest('.split-pane');
+      const key = paneWindowKey(pane);
+      if (key === exceptKey) continue;
+      const item = loaded.get(pane);
+      const entry = siteWindows.get(key);
+      if (entry?.url !== item.url || entry.popup.closed) {
+        windowStatus(card, 'lost');
+        continue;
       }
+      const moved = placementChanged(card, entry);
+      if (moved !== (card.dataset.state === 'moved')) windowStatus(card, moved ? 'moved' : 'opened');
+      // An explicit request can show a peer still at its previous size.
+      // Never revive a swapped-out window or open a replacement for a peer.
+      if (moved && !(includeResized && entry.slot === pane.dataset.slot)) continue;
+      if (onReady && !entry.asTab && !backDialog?.open) onReady(card, entry);
     }
   }
   // Space out Mac window activations so the desktop can apply each one
@@ -649,7 +672,7 @@
   function showWindowGroup(key, selectedCard, selectedEntry) {
     cancelWindowGroup();
     const queue = [];
-    checkWindows((card, entry) => queue.push({ card, entry }), key);
+    checkWindows((card, entry) => queue.push({ card, entry }), key, true);
     queue.push({ card: selectedCard, entry: selectedEntry });
     const started = performance.now();
     function next() {
@@ -659,8 +682,9 @@
       const { card, entry } = queue.shift();
       const pane = card.closest('.split-pane');
       const item = loaded.get(pane);
-      if (item && board.contains(pane) && !pane.hidden && siteWindows.get(item.key) === entry &&
-          entry.url === item.url && card.dataset.state === 'opened' && !placementChanged(card, entry)) {
+      if (item && board.contains(pane) && !pane.hidden && siteWindows.get(paneWindowKey(pane)) === entry &&
+          entry.url === item.url && connectedWindow(card.dataset.state) && !entry.asTab &&
+          (!placementChanged(card, entry) || entry.slot === pane.dataset.slot)) {
         raiseWindow(card, entry, card === selectedCard);
       }
       if (queue.length) pendingRaise = setTimeout(next, 45);
@@ -987,8 +1011,7 @@
     const key = selection instanceof URL
       ? setAddress(selection, false, isDirect(slot) ? slot : undefined)
       : selection;
-    if (key !== slot) removeAddress(slot);
-    current().slots[index] = key;
+    setSlot(current(), index, key);
     resetAddress();
     if (!key) zoom = null;
     const next = visible().indexOf(null);
@@ -1001,7 +1024,9 @@
     const i = Number(a.dataset.slot);
     const j = Number(b.dataset.slot);
     const slots = current().slots;
+    const keys = windowKeys.get(current());
     [slots[i], slots[j]] = [slots[j], slots[i]];
+    [keys[i], keys[j]] = [keys[j], keys[i]];
     // Moving an iframe in the DOM would reload it. Move only its grid position.
     a.dataset.slot = j;
     b.dataset.slot = i;
@@ -1193,7 +1218,7 @@
     dialog.close();
     board.remove();
     grids.delete(current());
-    current().slots.forEach(removeAddress);
+    current().slots.forEach((_, i) => setSlot(current(), i, null));
     state.tabs.splice(state.active, 1);
     activate(Math.min(state.active, state.tabs.length - 1));
   });
@@ -1331,14 +1356,14 @@
       return;
     }
     for (const [key, entry] of siteWindows) {
-      if (sources.get(key)?.url !== entry.url) forgetWindow(key);
+      if (sources.get(key.linkKey ?? key)?.url !== entry.url) forgetWindow(key);
     }
     for (const [key, entry] of previousWindows) {
-      if (sources.get(key)?.url !== entry.url) previousWindows.delete(key);
+      if (sources.get(key.linkKey ?? key)?.url !== entry.url) previousWindows.delete(key);
     }
     for (const tab of state.tabs) {
       if (!Array.from(filter.options).some(option => option.value === tab.filterId)) tab.filterId = '';
-      tab.slots = tab.slots.map(key => sources.has(key) ? key : null);
+      tab.slots.forEach((key, i) => { if (!sources.has(key)) setSlot(tab, i, null); });
       const grid = grids.get(tab);
       if (!grid) continue;
       for (const pane of grid.querySelectorAll('.split-pane')) {
@@ -1370,7 +1395,7 @@
       const name = availableTabName(state.tabs, sources.get(key).name.slice(0, 24));
       state.active = state.tabs.push(makeTab({ name })) - 1;
     }
-    current().slots[visible().indexOf(null)] = key;
+    setSlot(current(), visible().indexOf(null), key);
   }
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   toggleSources(!narrow.matches && state.showSources, false);
